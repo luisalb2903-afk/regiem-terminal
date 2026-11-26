@@ -4,6 +4,7 @@ Eigenes Krypto-Terminal für die Perps auf Hyperliquid: sieben Modelle stimmen p
 
 ## Ansichten
 
+- **Start:** Marktlage des Tages (Konsens über alle Coins), Kachel-Übersicht nach Open Interest, die 5 heißesten Coins, KI-Einschätzung mit Terminen und Szenarien (kein Trading-Signal), Rückfragen an die KI, Wirtschaftstermine, Krypto- und Makro-News.
 - **Terminal:** Kurs auf Regime-Bändern, Stimm-Heatmap aller Modelle, Modell-Detail mit einstellbarer Schwelle, aktueller Konsens, Hyperliquid-Kennzahlen (Funding, Open Interest, Premium).
 - **Scanner:** alle Coins auf einen Blick, sortierbar nach Open Interest, Konsens oder 24h.
 - **Backtest:** Konsens-Strategie gegen Buy & Hold, mit Hyperliquid-Gebühren und echtem Funding; jedes Modell einzeln mit Trefferquote und Vorsprung.
@@ -31,7 +32,7 @@ python -m models.build                    # Modelle rechnen, schreibt web/data/
 uvicorn server:app --port 8000            # http://localhost:8000
 ```
 
-Danach aktualisiert der Server selbst: jede Stunde kurz nach der vollen Stunde (UTC) Daten holen und Modelle neu rechnen.
+Danach aktualisiert der Server selbst: jede Stunde kurz nach der vollen Stunde (UTC) Daten holen, Modelle neu rechnen, News und Termine laden. Mit `ANTHROPIC_API_KEY` schreibt Claude alle 4 Stunden eine neue Einschätzung und beantwortet Rückfragen auf der Startseite (Modell über `CLAUDE_MODEL`, Standard `claude-sonnet-5-5`).
 
 ## Auf einem Server (Docker)
 
@@ -39,6 +40,7 @@ Danach aktualisiert der Server selbst: jede Stunde kurz nach der vollen Stunde (
 docker build -t regime-terminal .
 docker run -d --name terminal --restart unless-stopped -p 8000:8000 \
   -e TERMINAL_USER=luis -e TERMINAL_PASSWORD='langes-passwort' \
+  -e ANTHROPIC_API_KEY='sk-ant-...' \
   -v $(pwd)/data:/app/data -v $(pwd)/web/data:/app/web/data \
   regime-terminal
 ```
@@ -48,8 +50,8 @@ Für einen Link mit HTTPS davor einen Reverse-Proxy (z. B. Caddy) mit eigener Do
 ## Struktur
 
 ```
-collector/   Datenquellen (Hyperliquid, Binance-Historie, Fear & Greed) und Download
-models/      Modell-Engine und Build (schreibt JSON für die Web-App)
+collector/   Datenquellen (Hyperliquid, Binance-Historie, Fear & Greed, News, Termine) und Download
+models/      Modell-Engine, Build, Startseite (home.py) und KI-Einschätzung (briefing.py)
 web/         Oberfläche (HTML, CSS, JS)
 server.py    Web-Server mit Zugangsschutz und stündlichem Update
 ```

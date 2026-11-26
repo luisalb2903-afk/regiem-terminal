@@ -19,7 +19,7 @@ const MODELS = [
 const RANGES = { '30': 30, '90': 90, '365': 365, '1095': 1095, max: Infinity };
 const BPD = { '1d': 1, '4h': 6 };
 const HOURS = { '1d': 24, '4h': 4 };
-const VIEWS = ['terminal', 'scanner', 'backtest', 'info'];
+const VIEWS = ['start', 'terminal', 'scanner', 'backtest', 'info'];
 
 const DEF = { coin: 'BTC', tf: '1d', range: '90', sel: 'sent', thr: {}, on: {}, scanTf: '1d', scanSort: 'oi', bt: { mode: 'lf', range: 'max', cost: 0.065, fund: true } };
 MODELS.forEach(m => { DEF.thr[m.k] = 50; DEF.on[m.k] = true; });
@@ -30,7 +30,8 @@ try {
 } catch (e) { /* Speicher nicht verfügbar */ }
 const save = () => { try { localStorage.setItem('rt-state', JSON.stringify(S)); } catch (e) { /* egal */ } };
 
-let SUM = null, VIEW = 'terminal', D = null, BT = null, tok = 0, LIVE = false;
+let SUM = null, VIEW = 'start', D = null, BT = null, tok = 0, LIVE = false;
+let HOME = null, NEWS = null, BRIEF = null, SAMPLE = null;
 const CACHE = {};
 const LAY = {};
 
@@ -543,6 +544,8 @@ function renderHeader() {
   syncSeg('#tfSeg', S.tf); syncSeg('#rangeSeg', S.range); syncSeg('#scanTf', S.scanTf); syncSeg('#scanSort', S.scanSort);
   syncSeg('#btMode', S.bt.mode); syncSeg('#btRange', S.bt.range);
   $('#rangeSeg').style.display = VIEW === 'terminal' ? '' : 'none';
+  $('#coinBtn').hidden = VIEW === 'start';
+  $('#pTitle').hidden = VIEW !== 'start';
   $('#tfSeg').style.display = VIEW === 'terminal' || VIEW === 'backtest' ? '' : 'none';
 }
 function syncSeg(id, val) { $$(id + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === val))); }
@@ -559,10 +562,239 @@ function renderCoinList(q) {
 function openSheet() { $('#coinSheet').hidden = false; $('#coinSearch').value = ''; renderCoinList(''); setTimeout(() => $('#coinSearch').focus(), 40); }
 function closeSheet() { $('#coinSheet').hidden = true; $('#coinBtn').focus(); }
 
+// ------------------------------------------------------------------ Startseite
+const F_EVT = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+const F_EVT_T = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+const loadJSON = p => fetch(p, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+function loadHome() {
+  return Promise.all(['data/home.json', 'data/news.json', 'data/briefing.json'].map(p => loadJSON(p).catch(() => null)))
+    .then(([h, n, b]) => { HOME = h; NEWS = n; if (b && (!BRIEF || !BRIEF.live || b.ts > BRIEF.ts)) BRIEF = b; });
+}
+function regFor(e, tf) {
+  const inf = e && e[tf];
+  if (!inf) return null;
+  const [k, n] = votesFrom(mk => inf.m[mk] == null ? null : inf.m[mk]);
+  return { r: regimeOf(k, n), k, n };
+}
+function ago(ts) {
+  const m = Math.round((Date.now() / 1000 - ts) / 60);
+  if (m < 1) return 'gerade eben';
+  if (m < 60) return `vor ${m} Min.`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `vor ${h} Std.` : (h < 48 ? 'gestern' : `vor ${Math.round(h / 24)} Tagen`);
+}
+function until(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const day = x => Math.floor((x - new Date(x).getTimezoneOffset() * 60000) / 86400000);
+  const dd = day(d.getTime()) - day(now.getTime());
+  if (ts * 1000 < now.getTime()) return 'läuft gerade';
+  return dd === 0 ? 'heute' : dd === 1 ? 'morgen' : `in ${dd} Tagen`;
+}
+function marketAgg(tf) {
+  let b = 0, ne = 0, be = 0, oiS = 0, oiW = 0;
+  for (const e of SUM.coins) {
+    const x = regFor(e, tf);
+    if (!x || x.r == null) continue;
+    if (x.r === 1) b++; else if (x.r === -1) be++; else ne++;
+    oiS += e.oi || 0; oiW += (e.oi || 0) * x.r;
+  }
+  return { b, ne, be, n: b + ne + be, s: oiS ? oiW / oiS : 0 };
+}
+const moodOf = s => s >= 0.33 ? ['Eher bullish', COL.bull] : s <= -0.33 ? ['Eher bearish', COL.bear] : ['Gemischt', COL.neut];
+
+function renderStart() {
+  if (!SUM) return;
+  const coins = SUM.coins, N = coins.length;
+  const d1 = marketAgg('1d'), h4 = marketAgg('4h');
+  const [t1, c1] = moodOf(d1.s), [t4] = moodOf(h4.s);
+  const v = $('#hVerdict');
+  v.textContent = t1; v.style.color = c1;
+  const up = coins.filter(e => e.px && e.prev && e.px > e.prev).length;
+  $('#hSub').textContent = `Auf Tagesbasis sind ${d1.be} von ${N} Coins bearish und ${d1.b} bullish. Kurzfristig (4H): ${t4.toLowerCase()}. Heute liegen ${up} von ${N} Coins im Plus.`;
+  $('#hWhen').textContent = 'Stand ' + F_STAMP.format(SUM.generated);
+  const bar = (lab, a) => `<div class="brow"><span>${lab}</span><span class="bbar">`
+    + `<i style="width:${a.b / Math.max(1, a.n) * 100}%;background:${COL.bull}"></i><i style="width:${a.ne / Math.max(1, a.n) * 100}%;background:${COL.neut}"></i><i style="width:${a.be / Math.max(1, a.n) * 100}%;background:${COL.bear}"></i>`
+    + `</span><em><span class="tb">${a.b}</span> · <span class="tn">${a.ne}</span> · <span class="tr">${a.be}</span></em></div>`;
+  $('#hBreadth').innerHTML = bar('Tag (1D)', d1) + bar('Kurz (4H)', h4) + '<div class="brow"><span></span><span class="muted" style="font-size:12px">Anteil der Coins: bullish · neutral · bearish</span><em></em></div>';
+  const maxOi = Math.max(...coins.map(e => e.oi || 0), 1);
+  $('#mosaic').innerHTML = coins.map(e => {
+    const x = regFor(e, '1d'), chg = e.px && e.prev ? e.px / e.prev - 1 : null;
+    const st = x && x.n ? Math.abs(x.k / x.n - 0.5) * 2 : 0;
+    const a = (0.24 + 0.5 * st).toFixed(2);
+    const bg = !x || x.r == null ? 'rgba(120,124,134,.25)' : x.r === 1 ? `rgba(63,207,142,${a})` : x.r === -1 ? `rgba(239,95,87,${a})` : `rgba(214,166,74,${a})`;
+    const w = (Math.sqrt((e.oi || 0) / maxOi) * 10 + 0.4).toFixed(2);
+    return `<button type="button" class="tile" role="listitem" data-coin="${esc(e.coin)}" style="--w:${w};background:${bg}" title="${esc(e.coin)}: ${x && x.r != null ? REG[x.r].t : '–'}">`
+      + `<b>${esc(e.coin)}</b><span>${fPct(chg, 1)}</span></button>`;
+  }).join('');
+  const btc = coins.find(e => e.coin === 'BTC') || {}, eth = coins.find(e => e.coin === 'ETH') || {};
+  const ch = e => e.px && e.prev ? e.px / e.prev - 1 : null;
+  const st = HOME ? HOME.stats : null;
+  const k = [
+    ['Bitcoin', '$' + fPx(btc.px), `<em class="${ch(btc) >= 0 ? 'up' : 'dn'}">${fPct(ch(btc), 1)} 24h</em>`],
+    ['Ethereum', '$' + fPx(eth.px), `<em class="${ch(eth) >= 0 ? 'up' : 'dn'}">${fPct(ch(eth), 1)} 24h</em>`],
+    ['Fear & Greed', String(SUM.fng ? SUM.fng.v : '–'), `<em>${st ? esc(st.fng_label) : ''}</em>`],
+    ['Ø Funding p. a.', st ? fPct(st.fund_w * 24 * 365, 1) : '–', '<em>gewichtet nach OI</em>'],
+    ['Open Interest', st ? fUsd(st.oi) : '–', `<em>Top ${N} auf Hyperliquid</em>`],
+    ['Volumen 24h', st ? fUsd(st.vol) : '–', ''],
+  ];
+  $('#hStats').innerHTML = k.map(([a, b, c]) => `<div class="kpi"><small>${a}</small><b>${esc(b)}</b>${c}</div>`).join('');
+  // heißeste Coins
+  if (HOME && HOME.hot) {
+    const maxH = Math.max(...HOME.hot.map(h => h.heat), 0.5);
+    $('#hotList').innerHTML = HOME.hot.map(h => {
+      const e = coins.find(c => c.coin === h.coin), x = regFor(e, '1d');
+      const pill = x && x.r != null ? `<span class="pill ${REG[x.r].cls}">${REG[x.r].t}</span>` : '';
+      return `<button type="button" class="hrow" data-coin="${esc(h.coin)}"><span class="hn">${esc(h.coin)} ${pill}</span>`
+        + `<span class="hc ${h.chg >= 0 ? 'up' : 'dn'}">${fPct(h.chg, 1)}</span>`
+        + `<span class="hw"><span>Volumen ${nf(h.volRatio, 1, 1)}× Ø</span><span class="hb"><i style="width:${Math.max(6, h.heat / maxH * 100)}%"></i></span></span></button>`;
+    }).join('');
+  } else $('#hotList').innerHTML = '<p class="note">Keine Daten.</p>';
+  renderBrief(BRIEF);
+  // Termine
+  const ev = HOME && HOME.events ? HOME.events : [];
+  $('#calList').innerHTML = ev.length ? ev.slice(0, 8).map(e => {
+    const ms = e.ts * 1000, col = e.impact === 'High' ? COL.bear : COL.neut;
+    const fx = [e.forecast ? 'Prognose ' + e.forecast : '', e.previous ? 'zuvor ' + e.previous : ''].filter(Boolean).join(' · ');
+    return `<div class="crow"><span class="cw">${esc(F_EVT.format(ms))}, ${esc(F_EVT_T.format(ms))}<small>${esc(until(e.ts))}</small></span>`
+      + `<span class="ct"><i class="imp" style="background:${col}"></i><span class="cc">${esc(e.cc)}</span>${esc(e.title)}</span>`
+      + (fx ? `<span class="cx">${esc(fx)}</span>` : '') + '</div>';
+  }).join('') : '<p class="note">Keine Termine geladen.</p>';
+  // News
+  const nl = rows => rows && rows.length ? rows.map(n => /^https:\/\//.test(n.link)
+    ? `<a class="nrow" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><span class="nm">${esc(n.src)} · ${esc(ago(n.ts))}</span><span class="nt">${esc(n.title)}</span></a>` : '').join('')
+    : '<p class="note">Keine Meldungen geladen.</p>';
+  $('#newsCrypto').innerHTML = nl(NEWS && NEWS.groups.crypto);
+  $('#newsWorld').innerHTML = nl(NEWS && NEWS.groups.world);
+  $('#newsWhen').textContent = NEWS ? 'Stand ' + F_STAMP.format(NEWS.ts * 1000) : '';
+}
+
+function renderBrief(b) {
+  const box = $('#aiBody');
+  if (!b) { box.innerHTML = '<p class="muted">Noch keine Einschätzung vorhanden.</p>'; return; }
+  const map = { bullish: ['Bullish', 'b'], bearish: ['Bearish', 'r'], neutral: ['Neutral', 'n'], gemischt: ['Gemischt', 'n'] };
+  const st = map[String(b.stimmung || '').toLowerCase()] || ['Einschätzung', 'n'];
+  let h = `<div class="aititle"><span class="pill ${st[1]}">${st[0]}</span><b>${esc(b.titel || '')}</b></div><p>${esc(b.lage || '')}</p>`;
+  if (Array.isArray(b.achtung) && b.achtung.length) h += '<h3>Worauf du achten solltest</h3><ul>' + b.achtung.map(a => `<li>${esc(a)}</li>`).join('') + '</ul>';
+  if (Array.isArray(b.termine) && b.termine.length) h += '<h3>Termine und mögliche Wirkung</h3><div class="tl">' + b.termine.map(t => `<b>${esc(t.wann || '')}</b><span><b>${esc(t.was || '')}</b> – ${esc(t.wirkung || '')}</span>`).join('') + '</div>';
+  if (b.szenarien) h += `<h3>Szenarien</h3><div class="scen"><div><b class="up">Was den Markt stützen könnte</b>${esc(b.szenarien.hoch || '')}</div><div><b class="dn">Was ihn weiter drücken könnte</b>${esc(b.szenarien.runter || '')}</div></div>`;
+  h += `<p class="note">${esc(b.hinweis || 'Kein Trading-Signal und keine Anlageberatung.')}</p>`;
+  box.innerHTML = h;
+  $('#aiWhen').textContent = b.ts ? 'Stand ' + F_STAMP.format(b.ts * 1000) + (b.von ? ' · ' + b.von : '') : '';
+}
+
+// ------------------------------------------------------------------ KI
+const AI_RULES = 'Du bist der Marktanalyst im privaten Krypto-Terminal eines Traders, der nur Perpetuals auf Hyperliquid handelt. '
+  + 'Arbeite ausschließlich mit den mitgelieferten Daten. Gib niemals Kauf- oder Verkaufsempfehlungen, Einstiege, Kursziele oder Hebel-Tipps. '
+  + 'Beschreibe stattdessen Lage, Risiken und mögliche Szenarien im Konjunktiv (könnte, würde) und nenne Termine, um die herum Vorsicht sinnvoll ist. '
+  + 'Wenn Daten fehlen, sag das offen. Schreibe auf Deutsch, klar und knapp, ohne Fachjargon-Ketten.';
+function aiContext() {
+  const L = [];
+  L.push(`Zeitpunkt: ${F_STAMP.format(new Date())} (Europe/Berlin). Daten-Stand: ${F_STAMP.format(SUM.generated)}.`);
+  const d1 = marketAgg('1d'), h4 = marketAgg('4h');
+  L.push(`Marktbreite: 1D ${d1.b} bullish / ${d1.ne} neutral / ${d1.be} bearish; 4H ${h4.b} / ${h4.ne} / ${h4.be} (Top ${SUM.coins.length} Coins nach Open Interest).`);
+  if (HOME && HOME.stats) {
+    const s = HOME.stats;
+    L.push(`Fear & Greed: ${s.fng} (${s.fng_label}). Coins im Plus (24h): ${s.up} von ${s.n}. Open Interest gesamt: ${fUsd(s.oi)}. Volumen 24h: ${fUsd(s.vol)}. OI-gewichtetes Funding: ${fPct(s.fund_w * 24 * 365, 1)} p. a.`);
+  }
+  L.push('Modelle (0–100, über 50 = bullish; Crash umgekehrt, über 50 = erhöhtes Einbruchsrisiko): Sentiment, Momentum, Crash, HMM, ATR Flux, MS-AR, Funding (kontra).');
+  for (const c of ['BTC', 'ETH']) {
+    const e = SUM.coins.find(x => x.coin === c);
+    if (!e) continue;
+    const m = tf => e[tf] ? MODELS.map(mm => `${mm.n} ${e[tf].m[mm.k] ?? '–'}`).join(', ') : '–';
+    L.push(`${c}: $${fPx(e.px)}, 24h ${fPct(e.px / e.prev - 1, 1)}. 1D: ${m('1d')}. 4H: ${m('4h')}.` + (e['1d'] && e['1d'].crash_p != null ? ` Crash-Modell 1D: ${nf(e['1d'].crash_p * 100, 0)} % Wahrscheinlichkeit für mindestens ${nf(e['1d'].crash_thr * 100, 0)} % Einbruch in 14 Tagen (normal ${nf(e['1d'].crash_base * 100, 0)} %).` : ''));
+  }
+  L.push('Alle Coins (Preis, 24h, Konsens 1D und 4H als bullishe Modelle/gezählte Modelle, Funding p. a., Open Interest):');
+  for (const e of SUM.coins) {
+    const a = regFor(e, '1d'), b = regFor(e, '4h');
+    const r = x => x && x.r != null ? `${REG[x.r].t} ${x.k}/${x.n}` : '–';
+    L.push(`- ${e.coin}: $${fPx(e.px)}, ${fPct(e.px && e.prev ? e.px / e.prev - 1 : null, 1)}, 1D ${r(a)}, 4H ${r(b)}, Funding ${fPct(e.fund != null ? e.fund * 24 * 365 : null, 1)}, OI ${fUsd(e.oi)}`);
+  }
+  if (HOME && HOME.hot) L.push('Heißeste Coins heute: ' + HOME.hot.map(h => `${h.coin} (Volumen ${nf(h.volRatio, 1, 1)}× Ø, ${fPct(h.chg, 1)})`).join(', ') + '.');
+  if (HOME && HOME.events) L.push('Termine: ' + HOME.events.slice(0, 8).map(e => `${F_EVT.format(e.ts * 1000)} ${F_EVT_T.format(e.ts * 1000)} ${e.cc} ${e.title}${e.forecast ? ' (Prognose ' + e.forecast + ', zuvor ' + e.previous + ')' : ''}`).join('; ') + '.');
+  if (NEWS) {
+    L.push('Krypto-Schlagzeilen: ' + (NEWS.groups.crypto || []).slice(0, 10).map(n => `[${n.src}] ${n.title}`).join(' | '));
+    L.push('Welt/Wirtschaft-Schlagzeilen: ' + (NEWS.groups.world || []).slice(0, 8).map(n => `[${n.src}] ${n.title}`).join(' | '));
+  }
+  return L.join('\n');
+}
+const BRIEF_SCHEMA = '{"stimmung":"bullish|bearish|neutral|gemischt","titel":"eine Zeile","lage":"2-3 Sätze","achtung":["3-4 Punkte"],'
+  + '"termine":[{"wann":"Fr 04.12. · 14:30","was":"Termin","wirkung":"mögliche Wirkung im Konjunktiv"}],"szenarien":{"hoch":"1-2 Sätze","runter":"1-2 Sätze"},'
+  + '"hinweis":"Kein Trading-Signal und keine Anlageberatung."}';
+const coinTool = {
+  name: 'coin_details',
+  description: 'Detaildaten eines Coins aus dem Terminal: Modellwerte 1D und 4H, Konsens, Schlusskurse der letzten 14 Tage, Crash-Wahrscheinlichkeit, Funding, Open Interest und Trefferquoten der Modelle.',
+  inputSchema: { type: 'object', properties: { coin: { type: 'string', description: 'Coin-Kürzel wie BTC, SOL, HYPE oder kPEPE' } }, required: ['coin'] },
+  execute: async ({ coin }) => {
+    const e = SUM.coins.find(x => x.coin.toLowerCase() === String(coin || '').toLowerCase());
+    if (!e) throw new Error('Coin nicht im Terminal: ' + coin);
+    const d = await getData(e.coin, '1d');
+    const i = d.n - 1;
+    const hit = {};
+    for (const m of MODELS) { const s = sigStats(d, m, 0, i); if (s) hit[m.n] = { trefferBullish: s.hb, trefferBearish: s.he, vorsprung7T: s.edge }; }
+    return {
+      coin: e.coin, preis: e.px, chg24h: e.px / e.prev - 1, fundingProJahr: e.fund * 24 * 365, openInterestUsd: e.oi, maxHebel: e.lev,
+      konsens1D: regFor(e, '1d'), konsens4H: regFor(e, '4h'), modelle1D: e['1d'] && e['1d'].m, modelle4H: e['4h'] && e['4h'].m,
+      crash1D: e['1d'] ? { p: e['1d'].crash_p, normal: e['1d'].crash_base, schwelle: e['1d'].crash_thr } : null,
+      schlusskurse14T: d.c.slice(-14), trefferquoten: hit,
+    };
+  },
+};
+async function aiCall(prompt, opts) {
+  if (SAMPLE) return SAMPLE(prompt, opts);
+  if (LIVE) {
+    const r = await fetch('api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) });
+    const j = await r.json();
+    if (!r.ok) throw Object.assign(new Error(j.error || 'Fehler'), { code: j.code });
+    if (opts && opts.onText) opts.onText({ text: j.text });
+    return { text: j.text };
+  }
+  throw Object.assign(new Error('keine KI'), { code: 'not_granted' });
+}
+function aiError(e, out) {
+  if (e && e.code === 'not_granted') { $('#askForm').hidden = true; $('#aiRefresh').hidden = true; out.textContent = 'Die KI-Abfrage ist hier nicht freigegeben.'; }
+  else if (e && e.code === 'rate_limited') out.textContent = 'Gerade zu viele Anfragen. Bitte gleich noch einmal versuchen.';
+  else out.textContent = 'Die KI ist gerade nicht erreichbar.';
+}
+async function askAI(q) {
+  const out = $('#askOut');
+  out.hidden = false; out.textContent = 'Denkt nach …';
+  const prompt = `${AI_RULES}\n\nMARKTDATEN:\n${aiContext()}\n\nFRAGE: ${q}\n\nAntworte in höchstens 8 Sätzen als Fließtext ohne Markdown. Nutze bei Fragen zu einem einzelnen Coin das Werkzeug coin_details.`;
+  try {
+    const r = await aiCall(prompt, { onText: ({ text }) => { out.textContent = text; }, cache: false, tools: SAMPLE ? [coinTool] : undefined });
+    out.textContent = r.text;
+  } catch (e) { aiError(e, out); }
+}
+async function refreshBrief() {
+  const btn = $('#aiRefresh');
+  btn.disabled = true; btn.textContent = 'Analysiert …';
+  const prompt = `${AI_RULES}\n\nMARKTDATEN:\n${aiContext()}\n\nErstelle die Tageseinschätzung. Antworte nur mit JSON in genau diesem Format: ${BRIEF_SCHEMA}`;
+  try {
+    let v;
+    if (SAMPLE && SAMPLE.json) v = await SAMPLE.json(prompt, { cache: false });
+    else { const r = await aiCall(prompt, {}); v = JSON.parse(String(r.text).replace(/^[^{]*/, '').replace(/[^}]*$/, '')); }
+    if (v && v.titel) { BRIEF = { ...v, ts: Math.floor(Date.now() / 1000), von: 'Claude, gerade neu', live: true }; renderBrief(BRIEF); }
+  } catch (e) { aiError(e, $('#askOut')); $('#askOut').hidden = false; }
+  finally { btn.disabled = false; btn.textContent = 'Neu analysieren'; }
+}
+function enableAI() { $('#askForm').hidden = false; $('#aiRefresh').hidden = false; }
+if (window.claude && typeof window.claude.use === 'function') {
+  window.claude.use('sample').then(s => { if (s) { SAMPLE = s; enableAI(); } }).catch(() => {});
+}
+$('#askForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = $('#askIn').value.trim();
+  if (q) askAI(q);
+});
+$('#aiRefresh').addEventListener('click', refreshBrief);
+const openCoin = coin => { S.coin = coin; save(); location.hash = 'terminal'; };
+$('#mosaic').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) openCoin(t.dataset.coin); });
+$('#hotList').addEventListener('click', e => { const t = e.target.closest('.hrow'); if (t) openCoin(t.dataset.coin); });
+
 // ------------------------------------------------------------------ Steuerung
 async function render() {
   if (!SUM) return;
   renderHeader();
+  if (VIEW === 'start') { renderStart(); return; }
   if (VIEW === 'scanner') { renderScanner(); return; }
   if (VIEW === 'info') { renderInfo(); return; }
   const my = ++tok;
@@ -577,7 +809,7 @@ async function render() {
   else if (VIEW === 'backtest') renderBacktest();
 }
 function setView(v) {
-  VIEW = VIEWS.includes(v) ? v : 'terminal';
+  VIEW = VIEWS.includes(v) ? v : 'start';
   $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + VIEW));
   $$('.rail a').forEach(a => a.setAttribute('aria-current', a.dataset.view === VIEW ? 'page' : 'false'));
   render();
@@ -679,21 +911,24 @@ const ro = new ResizeObserver(() => {
 ['#mkFig', '#mdFig', '#eqFig'].forEach(s => ro.observe($(s)));
 
 const loadSummary = () => fetch('data/summary.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
-loadSummary()
-  .then(s => {
+Promise.all([loadSummary(), loadHome()])
+  .then(([s]) => {
     SUM = s;
     if (!s.coins.some(c => c.coin === S.coin)) S.coin = s.coins[0].coin;
-    setView(location.hash.slice(1) || 'terminal');
+    setView(location.hash.slice(1) || 'start');
   })
   .catch(() => { $('#stamp').textContent = 'Daten konnten nicht geladen werden.'; });
 // Auf dem eigenen Server: alle 5 Minuten auf neue Daten prüfen
 if (!/claude/.test(location.hostname)) {
-  fetch('api/status', { cache: 'no-store' }).then(r => {
-    if (!r.ok) return;
+  fetch('api/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(st => {
+    if (!st) return;
     LIVE = true; if (SUM) renderHeader();
-    setInterval(() => loadSummary().then(s => {
-      if (!SUM || s.generated === SUM.generated) return;
-      SUM = s; for (const k in CACHE) delete CACHE[k]; render();
+    if (st.ai && !SAMPLE) enableAI();
+    setInterval(() => Promise.all([loadSummary(), loadHome()]).then(([s]) => {
+      const fresh = !SUM || s.generated !== SUM.generated;
+      SUM = s;
+      if (fresh) for (const k in CACHE) delete CACHE[k];
+      render();
     }).catch(() => {}), 5 * 60 * 1000);
   }).catch(() => {});
 }

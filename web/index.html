@@ -15,6 +15,7 @@
 <div class="app">
   <nav class="rail" aria-label="Ansichten">
     <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 21 19H3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9 16.5 17h-9Z" fill="currentColor" opacity=".35"/></svg></span>
+    <a href="#start" data-view="start" title="Start"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Start</span></a>
     <a href="#terminal" data-view="terminal" title="Terminal"><svg viewBox="0 0 24 24"><path d="M4 18 9 12l4 3 7-9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Terminal</span></a>
     <a href="#scanner" data-view="scanner" title="Scanner"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Scanner</span></a>
     <a href="#backtest" data-view="backtest" title="Backtest"><svg viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Backtest</span></a>
@@ -23,6 +24,7 @@
 
   <div class="main">
     <header class="top">
+      <h1 class="ptitle" id="pTitle" hidden>Marktüberblick</h1>
       <button class="coinbtn" id="coinBtn" type="button" aria-haspopup="dialog">
         <span class="cname" id="coinName">BTC</span>
         <span class="cpx" id="coinPx"></span>
@@ -37,6 +39,42 @@
       </div>
       <span class="stamp" id="stamp"></span>
     </header>
+
+    <section class="view" id="v-start">
+      <div class="hgrid">
+        <div class="panel hero">
+          <div class="ph"><h2>Marktlage heute</h2><span class="muted" id="hWhen"></span></div>
+          <div class="hverdict"><b id="hVerdict">–</b><span id="hSub"></span></div>
+          <div class="breadth" id="hBreadth"></div>
+          <div class="mosaic" id="mosaic" role="list" aria-label="Alle Coins nach Open Interest, gefärbt nach dem Konsens auf Tagesbasis"></div>
+          <div class="kpis hstats" id="hStats"></div>
+        </div>
+        <div class="panel">
+          <div class="ph"><h2>Heute am heißesten</h2><span class="muted">Volumen und Bewegung</span></div>
+          <div class="hotlist" id="hotList"></div>
+          <p class="note">Heat: heutiges Volumen gegenüber dem 30-Tage-Schnitt plus Stärke der 24h-Bewegung, gemessen an der üblichen Schwankung des Coins.</p>
+        </div>
+      </div>
+      <div class="hgrid">
+        <div class="panel ai">
+          <div class="ph"><h2>KI-Einschätzung</h2><div class="ctl"><span class="muted" id="aiWhen"></span><button type="button" class="btn" id="aiRefresh" hidden>Neu analysieren</button></div></div>
+          <div id="aiBody"></div>
+          <form class="ask" id="askForm" hidden>
+            <input id="askIn" type="text" autocomplete="off" maxlength="400" placeholder="Frag die KI, z. B. Wie sieht SOL gerade aus?" aria-label="Frage an die KI">
+            <button type="submit" class="btn">Fragen</button>
+          </form>
+          <div class="answer" id="askOut" hidden></div>
+        </div>
+        <div class="panel">
+          <div class="ph"><h2>Termine</h2><span class="muted">deine Uhrzeit</span></div>
+          <div class="cal" id="calList"></div>
+        </div>
+      </div>
+      <div class="ngrid">
+        <div class="panel"><div class="ph"><h2>Krypto-News</h2><span class="muted" id="newsWhen"></span></div><div class="news" id="newsCrypto"></div></div>
+        <div class="panel"><div class="ph"><h2>Makro &amp; Welt</h2></div><div class="news" id="newsWorld"></div></div>
+      </div>
+    </section>
 
     <section class="view" id="v-terminal">
       <div class="panel">
@@ -114,6 +152,8 @@
           <li>Kurse 1D und 4H, Funding, Open Interest, Premium: Hyperliquid-API (Top 40 Perps nach Open Interest).</li>
           <li>Längere Tageshistorie vor dem Hyperliquid-Listing: Binance-Spot, auf den Hyperliquid-Preis skaliert.</li>
           <li>Sentiment: Crypto Fear &amp; Greed Index (alternative.me).</li>
+          <li>News: RSS von CoinDesk, Cointelegraph, The Block, Decrypt, Bitcoin Magazine, ForexLive, MarketWatch, BBC, Al Jazeera, Handelsblatt und tagesschau (nur Schlagzeile und Link; allgemeine Quellen gefiltert auf Markt- und Geopolitik-Bezug).</li>
+          <li>Termine: Wochenkalender von Forex Factory plus offizielle Termine von BLS und Fed.</li>
         </ul>
         <h3>Grenzen dieser Version</h3>
         <ul>

@@ -7,6 +7,8 @@ Start:  uvicorn server:app --host 0.0.0.0 --port 8000
 Umgebungsvariablen:
   TERMINAL_USER / TERMINAL_PASSWORD   Zugangsschutz (Basic Auth); ohne Angabe offen
   UPDATE_MINUTE                       Minute nach der vollen Stunde für das Update (Standard 2)
+  ANTHROPIC_API_KEY                   aktiviert KI-Einschätzung (alle 4 Std.) und Rückfragen auf der Startseite
+  CLAUDE_MODEL                        Modell für die KI (Standard claude-sonnet-5-5)
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Body, Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -48,7 +50,10 @@ def run_update() -> None:
     STATUS["running"] = True
     t0 = time.time()
     try:
-        for args in (["-m", "collector.fetch_all"], ["-m", "models.build"]):
+        steps = [["-m", "collector.fetch_all"], ["-m", "models.build"], ["-m", "collector.news"], ["-m", "models.home"]]
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            steps.append(["-m", "models.briefing"])
+        for args in steps:
             r = subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True, timeout=3000)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr[-2000:])
@@ -81,7 +86,28 @@ def _start() -> None:
 
 @app.get("/api/status")
 def api_status() -> JSONResponse:
-    return JSONResponse(STATUS)
+    return JSONResponse({**STATUS, "ai": bool(os.environ.get("ANTHROPIC_API_KEY"))})
+
+
+_last_ask = [0.0]
+
+
+@app.post("/api/ask")
+def api_ask(payload: dict = Body(...)) -> JSONResponse:
+    """Rückfrage an die KI. Der Prompt kommt von der eigenen Oberfläche (inkl. Marktdaten)."""
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return JSONResponse({"error": "KI nicht eingerichtet", "code": "not_granted"}, status_code=503)
+    if time.time() - _last_ask[0] < 2:
+        return JSONResponse({"error": "Zu viele Anfragen", "code": "rate_limited"}, status_code=429)
+    _last_ask[0] = time.time()
+    prompt = str(payload.get("prompt", ""))[:60000]
+    if not prompt:
+        return JSONResponse({"error": "Leere Anfrage"}, status_code=400)
+    from models.briefing import call_claude
+    try:
+        return JSONResponse({"text": call_claude(prompt, max_tokens=900)})
+    except Exception as e:  # Fehler der API an die Oberfläche melden
+        return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
 
 @app.post("/api/update")
