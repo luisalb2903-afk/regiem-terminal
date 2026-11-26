@@ -57,7 +57,9 @@ def http_get(url: str, params: dict | None = None, timeout: int = 40, binary: bo
             return out.stdout if binary else out.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         pass
-    raise RuntimeError(f"Abruf fehlgeschlagen: {url} ({last})")
+    # Schlüssel nie in Fehlermeldungen (landen in status.json)
+    msg = re.sub(r"(api_key=|apikey=|key=)[^&\s)']+", r"\1***", f"Abruf fehlgeschlagen: {url} ({last})")
+    raise RuntimeError(msg)
 
 
 def jget(url, params=None, timeout=40):
@@ -165,8 +167,19 @@ def _fred_series(sid: str, start: str) -> list[tuple[str, float]]:
     """Offizielle FRED-API mit FRED_API_KEY (zuverlässig von Servern aus), sonst der CSV-Export der Website."""
     key = os.environ.get("FRED_API_KEY")
     if key:
-        j = json.loads(http_get("https://api.stlouisfed.org/fred/series/observations",
-                                {"series_id": sid, "api_key": key, "file_type": "json", "observation_start": start}, timeout=20, tries=2))
+        key = key.strip().strip('"').strip("'")
+        try:
+            r = S.get("https://api.stlouisfed.org/fred/series/observations", timeout=20,
+                      params={"series_id": sid, "api_key": key, "file_type": "json", "observation_start": start})
+        except requests.RequestException as e:
+            raise RuntimeError(f"FRED-API nicht erreichbar: {type(e).__name__}") from None
+        if r.status_code != 200:
+            try:
+                why = r.json().get("error_message", "")
+            except ValueError:
+                why = r.text[:80]
+            raise RuntimeError(f"FRED-API HTTP {r.status_code}: {why[:120]}")
+        j = r.json()
         return [(o["date"], float(o["value"])) for o in j.get("observations", []) if o.get("value") not in (None, "", ".")]
     txt = http_get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": sid, "cosd": start}, timeout=12, tries=1)
     return [(r[0], float(r[1])) for r in csv.reader(io.StringIO(txt)) if len(r) == 2 and r[1] not in ("", ".") and r[0][:2] == "20"]
@@ -181,7 +194,7 @@ def fred() -> dict:
         try:
             rows = futs[key].result()
         except Exception as e:
-            errs.append(f"{sid}: {str(e)[:60]}")
+            errs.append(f"{sid}: {str(e)[:150]}")
             continue
         if len(rows) < 5:
             continue

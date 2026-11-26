@@ -16,6 +16,7 @@ Umgebungsvariablen:
 from __future__ import annotations
 
 import base64
+import json
 import os
 import secrets
 import subprocess
@@ -28,7 +29,7 @@ from fastapi import Body, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from config import OUT, ROOT
+from config import OUT, RAW, ROOT
 
 WEB = ROOT / "web"
 USER = os.environ.get("TERMINAL_USER")
@@ -99,7 +100,9 @@ def run_job(name: str, steps: list[list[str]]) -> None:
 
 
 def sources(full: bool = False) -> list[list[str]]:
-    s = [["-m", "collector.fetch_all", "--full", "--skip-funding"] if full else ["-m", "collector.fetch_all"],
+    # ohne --full: fehlende Coins lädt fetch_all komplett, vorhandene (Volume) nur inkrementell
+    busy = STATUS["jobs"].get("Funding-Historie", {}).get("running")  # nicht doppelt an der Hyperliquid-API ziehen
+    s = [["-m", "collector.fetch_all", "--skip-funding"] if full or busy else ["-m", "collector.fetch_all"],
          ["-m", "collector.news"], ["-m", "collector.macro"]]
     if has("LUNARCRUSH_API_KEY"):
         s.append(["-m", "collector.lunarcrush"])
@@ -126,19 +129,32 @@ def derivatives(full: bool = False) -> None:
         run_job("Derivate", [["-m", "collector.coinalyze", *(["--full"] if full else [])], ["-m", "models.build"], ["-m", "models.home"]])
 
 
+def catch_up() -> None:
+    """Fehlende Historie nachladen (auch nach einem Neustart mitten im Erststart): Derivate aller Börsen, Funding."""
+    if has("COINALYZE_API_KEY") and not (RAW / "coinalyze" / "agg" / "BTC_4h.json").exists():
+        derivatives(full=True)
+    try:
+        coins = json.loads((RAW / "universe.json").read_text())
+    except (OSError, ValueError):
+        coins = []
+    if any(not (RAW / "funding" / f"{c}.json").exists() for c in coins):
+        run_job("Funding-Historie", [["-m", "collector.fetch_all", "--only-funding"], ["-m", "models.build"], ["-m", "models.home"]])
+
+
 def bootstrap() -> None:
     """Erster Start mit leerem Volume: erst Kerzen und Modelle (Seite steht nach wenigen Minuten), dann die übrigen Quellen,
     danach Derivate aller Börsen und Funding-Historie."""
     first = sources(full=True)
     run_job("Erststart", first[:2] + [["-m", "models.build"], ["-m", "models.home"]])
     run_job("Quellen", first[2:] + models())
-    derivatives(full=True)
-    run_job("Funding-Historie", [["-m", "collector.fetch_all", "--only-funding"], ["-m", "models.build"]])
+    catch_up()
 
 
 def scheduler() -> None:
     if not (OUT / "summary.json").exists():
         bootstrap()
+    else:
+        threading.Thread(target=catch_up, daemon=True).start()
     while True:
         now = datetime.now(timezone.utc)
         wait = ((UPDATE_MINUTE - now.minute) % 60) * 60 - now.second

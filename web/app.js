@@ -30,7 +30,7 @@ try {
 } catch (e) { /* Speicher nicht verfügbar */ }
 const save = () => { try { localStorage.setItem('rt-state', JSON.stringify(S)); } catch (e) { /* egal */ } };
 
-let SUM = null, VIEW = 'start', D = null, BT = null, tok = 0, LIVE = false;
+let SUM = null, VIEW = 'start', D = null, BT = null, tok = 0, LIVE = false, AI_ON = false;
 let HOME = null, NEWS = null, BRIEF = null, SAMPLE = null, MACRO = null, ETF = null, STATUS = null, WHALES = null, SOCIAL = null;
 const CACHE = {};
 const LAY = {};
@@ -675,7 +675,7 @@ function renderStart() {
 
 function renderBrief(b) {
   const box = $('#aiBody');
-  if (!b) { box.innerHTML = '<p class="muted">Noch keine Einschätzung vorhanden.</p>'; return; }
+  if (!b) { box.innerHTML = `<p class="muted">${LIVE && !AI_ON ? 'Die KI-Einschätzung startet, sobald in Railway ein Claude-API-Key (ANTHROPIC_API_KEY) hinterlegt ist.' : 'Noch keine Einschätzung vorhanden.'}</p>`; return; }
   const map = { bullish: ['Bullish', 'b'], bearish: ['Bearish', 'r'], neutral: ['Neutral', 'n'], gemischt: ['Gemischt', 'n'] };
   const st = map[String(b.stimmung || '').toLowerCase()] || ['Einschätzung', 'n'];
   let h = `<div class="aititle"><span class="pill ${st[1]}">${st[0]}</span><b>${esc(b.titel || '')}</b></div><p>${esc(b.lage || '')}</p>`;
@@ -1153,7 +1153,8 @@ Promise.all([loadSummary(), loadHome()])
 if (!/claude/.test(location.hostname)) {
   fetch('api/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(st => {
     if (!st) return;
-    LIVE = true; if (SUM) renderHeader();
+    LIVE = true; AI_ON = !!st.ai; if (SUM) renderHeader();
+    if (!BRIEF && SUM) renderBrief(null);
     if (st.ai && !SAMPLE) enableAI();
     setInterval(() => Promise.all([loadSummary(), loadHome()]).then(([s]) => {
       const fresh = !SUM || s.generated !== SUM.generated;
