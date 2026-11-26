@@ -93,7 +93,9 @@ def main() -> None:
                 inter = p.get("interactions_24h") or p.get("interactions_total") or 0
                 age_h = max(0.0, (now - (p.get("post_created") or now)) / 3600)
                 score = inter * (2.0 if news else 1.0) / (1 + age_h / 12)  # Reichweite, Nachrichten-Accounts und Aktualität
-                posts.append({"author": name, "handle": handle, "followers": p.get("creator_followers"), "text": text[:280], "link": link,
+                if len(text) > 280:
+                    text = text[:278].rsplit(" ", 1)[0].rstrip(".,;:") + " …"
+                posts.append({"author": name, "handle": handle, "followers": p.get("creator_followers"), "text": text, "link": link,
                               "ts": p.get("post_created"), "inter": inter, "sent": p.get("post_sentiment"), "topic": topic,
                               "news": news, "score": round(score)})
             time.sleep(0.3)

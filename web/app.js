@@ -31,7 +31,7 @@ try {
 const save = () => { try { localStorage.setItem('rt-state', JSON.stringify(S)); } catch (e) { /* egal */ } };
 
 let SUM = null, VIEW = 'start', D = null, BT = null, tok = 0, LIVE = false;
-let HOME = null, NEWS = null, BRIEF = null, SAMPLE = null, MACRO = null, ETF = null, STATUS = null;
+let HOME = null, NEWS = null, BRIEF = null, SAMPLE = null, MACRO = null, ETF = null, STATUS = null, WHALES = null, SOCIAL = null;
 const CACHE = {};
 const LAY = {};
 
@@ -401,6 +401,7 @@ function renderLive() {
     ['Max. Hebel', e.lev ? e.lev + '×' : '–', ''],
   ];
   $('#kpis').innerHTML = k.map(([a, b, c]) => `<div class="kpi"><small>${a}</small><b>${esc(b)}</b>${c}</div>`).join('');
+  renderDeriv();
   $('#liveWhen').textContent = SUM.ctx_ts ? 'Stand ' + F_STAMP.format(SUM.ctx_ts) : '';
   const hz = d.tf === '1d' ? '14 Tagen' : '3 Tagen';
   $('#crashNote').textContent = inf.crash_p != null
@@ -568,8 +569,8 @@ const F_EVT = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: '2-digit
 const F_EVT_T = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 const loadJSON = p => fetch(p, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
 function loadHome() {
-  return Promise.all(['data/home.json', 'data/news.json', 'data/briefing.json', 'data/macro.json', 'data/etf.json', 'data/status.json'].map(p => loadJSON(p).catch(() => null)))
-    .then(([h, n, b, m, e, st]) => { HOME = h; NEWS = n; MACRO = m; ETF = e; STATUS = st; if (b && (!BRIEF || !BRIEF.live || b.ts > BRIEF.ts)) BRIEF = b; });
+  return Promise.all(['data/home.json', 'data/news.json', 'data/briefing.json', 'data/macro.json', 'data/etf.json', 'data/status.json', 'data/whales.json', 'data/social.json'].map(p => loadJSON(p).catch(() => null)))
+    .then(([h, n, b, m, e, st, w, so]) => { HOME = h; NEWS = n; MACRO = m; ETF = e; STATUS = st; WHALES = w; SOCIAL = so; if (b && (!BRIEF || !BRIEF.live || b.ts > BRIEF.ts)) BRIEF = b; });
 }
 function regFor(e, tf) {
   const inf = e && e[tf];
@@ -652,6 +653,8 @@ function renderStart() {
   } else $('#hotList').innerHTML = '<p class="note">Keine Daten.</p>';
   renderBrief(BRIEF);
   renderDrivers();
+  renderWhales();
+  renderXFeed();
   // Termine
   const ev = HOME && HOME.events ? HOME.events : [];
   $('#calList').innerHTML = ev.length ? ev.slice(0, 8).map(e => {
@@ -715,6 +718,8 @@ function aiContext() {
   if (HOME && HOME.events) L.push('Termine: ' + HOME.events.slice(0, 8).map(e => `${F_EVT.format(e.ts * 1000)} ${F_EVT_T.format(e.ts * 1000)} ${e.cc} ${e.title}${e.forecast ? ' (Prognose ' + e.forecast + ', zuvor ' + e.previous + ')' : ''}`).join('; ') + '.');
   const mc = macroContext();
   if (mc) L.push(mc);
+  const fc = flowContext();
+  if (fc) L.push(fc);
   if (NEWS) {
     L.push('Krypto-Schlagzeilen: ' + (NEWS.groups.crypto || []).slice(0, 10).map(n => `[${n.src}] ${n.title}`).join(' | '));
     L.push('Welt/Wirtschaft-Schlagzeilen: ' + (NEWS.groups.world || []).slice(0, 8).map(n => `[${n.src}] ${n.title}`).join(' | '));
@@ -726,7 +731,7 @@ const BRIEF_SCHEMA = '{"stimmung":"bullish|bearish|neutral|gemischt","titel":"ei
   + '"hinweis":"Kein Trading-Signal und keine Anlageberatung."}';
 const coinTool = {
   name: 'coin_details',
-  description: 'Detaildaten eines Coins aus dem Terminal: Modellwerte 1D und 4H, Konsens, Schlusskurse der letzten 14 Tage, Crash-Wahrscheinlichkeit, Funding, Open Interest und Trefferquoten der Modelle.',
+  description: 'Detaildaten eines Coins aus dem Terminal: Modellwerte 1D und 4H, Konsens, Schlusskurse der letzten 14 Tage, Crash-Wahrscheinlichkeit, Funding, Open Interest und Trefferquoten der Modelle, Derivate aller Börsen (OI, Liquidationen, Long/Short, Taker-Käufe), Hyperliquid-Whales und Social-Daten.',
   inputSchema: { type: 'object', properties: { coin: { type: 'string', description: 'Coin-Kürzel wie BTC, SOL, HYPE oder kPEPE' } }, required: ['coin'] },
   execute: async ({ coin }) => {
     const e = SUM.coins.find(x => x.coin.toLowerCase() === String(coin || '').toLowerCase());
@@ -740,6 +745,9 @@ const coinTool = {
       konsens1D: regFor(e, '1d'), konsens4H: regFor(e, '4h'), modelle1D: e['1d'] && e['1d'].m, modelle4H: e['4h'] && e['4h'].m,
       crash1D: e['1d'] ? { p: e['1d'].crash_p, normal: e['1d'].crash_base, schwelle: e['1d'].crash_thr } : null,
       schlusskurse14T: d.c.slice(-14), trefferquoten: hit,
+      derivateAlleBoersen: { tag: e['1d'] && e['1d'].dv, vierStunden: e['4h'] && e['4h'].dv },
+      whales: WHALES && WHALES.coins && WHALES.coins[e.coin] ? (({ top, liqs, ...r }) => ({ ...r, groessteTop3: top.slice(0, 3) }))(WHALES.coins[e.coin]) : null,
+      social: SOCIAL && SOCIAL.coins ? SOCIAL.coins[e.coin] || null : null,
     };
   },
 };
@@ -793,6 +801,89 @@ $('#aiRefresh').addEventListener('click', refreshBrief);
 const openCoin = coin => { S.coin = coin; save(); location.hash = 'terminal'; };
 $('#mosaic').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) openCoin(t.dataset.coin); });
 $('#hotList').addEventListener('click', e => { const t = e.target.closest('.hrow'); if (t) openCoin(t.dataset.coin); });
+$('#whPos').addEventListener('click', e => { const t = e.target.closest('.wrow'); if (t) openCoin(t.dataset.coin); });
+
+// ------------------------------------------------------------------ X-Feed, Whales, Derivate aller Börsen
+const fCount = v => v == null || !isFinite(v) ? '–' : v >= 1e6 ? nf(v / 1e6, 1, 1) + ' Mio.' : v >= 1e4 ? nf(v / 1e3, 0) + ' Tsd.' : nf(v, 0);
+const fSigned = v => (v >= 0 ? '+' : '−') + fUsd(Math.abs(v));
+function renderXFeed() {
+  const P = SOCIAL && SOCIAL.posts ? SOCIAL.posts.filter(p => /^https:\/\//.test(p.link)).slice(0, 12) : [];
+  $('#xWhen').textContent = SOCIAL ? 'meistgelesen · ' + F_STAMP.format(SOCIAL.ts * 1000) : '';
+  $('#xFeed').innerHTML = P.length ? P.map(p => `<a class="xrow" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">`
+    + `<span class="xm"><b>${esc(p.author)}</b>${p.news ? '<span class="tag">News</span>' : ''}<span>${esc(ago(p.ts))} · ${esc(fCount(p.inter))} Interaktionen</span></span>`
+    + `<span class="xt">${esc(p.text)}</span></a>`).join('') : '<p class="note">Keine Posts geladen (LunarCrush).</p>';
+}
+function renderWhales() {
+  const W = WHALES;
+  if (!W || !W.coins) { $('#whPos').innerHTML = '<p class="note">Keine Whale-Daten geladen (CoinGlass).</p>'; $('#whAlerts').innerHTML = ''; $('#whWhen').textContent = ''; return; }
+  $('#whWhen').textContent = `${nf(W.n_positions, 0)} Positionen · ${F_STAMP.format(W.ts * 1000)}`;
+  const rows = Object.entries(W.coins).map(([c, x]) => ({ c, ...x, tot: x.long + x.short })).sort((a, b) => b.tot - a.tot).slice(0, 8);
+  $('#whPos').innerHTML = rows.map(x => {
+    const lp = x.tot ? x.long / x.tot : 0.5;
+    return `<button type="button" class="wrow" data-coin="${esc(x.c)}"><b>${esc(x.c)}</b>`
+      + `<span class="wbar" role="img" aria-label="Long ${nf(lp * 100, 0)} Prozent"><i style="width:${lp * 100}%;background:${COL.bull}"></i><i style="width:${(1 - lp) * 100}%;background:${COL.bear}"></i></span>`
+      + `<em>${esc(fUsd(x.tot))}</em><span class="wsub"><span>Long ${nf(lp * 100, 0)} % · ${x.n_long}/${x.n_short} Konten</span>`
+      + `<span>Ø ${x.avg_lev == null ? '–' : nf(x.avg_lev, 1, 1) + '×'} · uPnL ${esc(fSigned(x.pnl))}</span></span></button>`;
+  }).join('') + '<p class="note">Grün Long, Rot Short, nach Positionsgröße gewichtet; Konten long/short, Ø Hebel, unrealisierter Gewinn. Quelle: CoinGlass.</p>';
+  const al = (W.alerts || []).slice(0, 9);
+  $('#whAlerts').innerHTML = al.length ? al.map(a => `<div class="arow"><span class="at">${esc(ago(a.ts).replace('vor ', ''))}</span>`
+    + `<span class="aa"><b>${esc(a.coin)}</b> ${a.action === 'open' ? 'eröffnet' : 'schließt'} ${a.side === 'long' ? 'Long' : 'Short'}${a.entry ? ' zu ' + esc(fPx(a.entry)) : ''}</span>`
+    + `<span class="av ${a.side === 'long' ? 'up' : 'dn'}">${esc(fUsd(a.value))}</span></div>`).join('') : '<p class="note">Keine aktuellen Trades.</p>';
+}
+function renderDeriv() {
+  const e = coinCtx(), d = D, inf = (d && d.info) || {}, dv = inf.dv || null;
+  const dv4 = (e['4h'] && e['4h'].dv) || null, dv1 = (e['1d'] && e['1d'].dv) || null;
+  const W = WHALES && WHALES.coins ? WHALES.coins[S.coin] : null;
+  const so = SOCIAL && SOCIAL.coins ? SOCIAL.coins[S.coin] : null;
+  const k = [];
+  if (dv) {
+    k.push(['OI alle Börsen', fUsd(dv.oi), `<em class="${(dv.oi_chg || 0) >= 0 ? 'up' : 'dn'}">${fPct(dv.oi_chg, 1)} ${d.tf === '1d' ? 'zum Vortag' : 'in 4 Std.'}</em>`]);
+    if (e.oi && dv.oi) k.push(['Anteil Hyperliquid', nf(Math.min(1, e.oi / dv.oi) * 100, 0) + ' %', '<em>am Open Interest</em>']);
+  }
+  const lq = dv4 && dv4.liq24_l != null ? [dv4.liq24_l, dv4.liq24_s] : dv1 ? [dv1.liq_l || 0, dv1.liq_s || 0] : null;
+  if (lq) k.push(['Liquidationen 24h', fUsd(lq[0] + lq[1]), `<em>Longs ${fUsd(lq[0])} · Shorts ${fUsd(lq[1])}</em>`]);
+  const lsr = (dv1 && dv1.lsr) || (dv && dv.lsr);
+  if (lsr) k.push(['Long/Short-Konten', nf(lsr, 2, 2), `<em>Binance, ${lsr >= 1 ? 'mehr Konten long' : 'mehr Konten short'}</em>`]);
+  const tb = (dv4 && dv4.taker_buy) || (dv1 && dv1.taker_buy);
+  if (tb) k.push(['Taker-Käufe 24h', nf(tb * 100, 1, 1) + ' %', `<em class="${tb >= 0.5 ? 'up' : 'dn'}">${tb >= 0.5 ? 'Käufer' : 'Verkäufer'} aggressiver</em>`]);
+  if (W) {
+    const tot = W.long + W.short, lp = tot ? W.long / tot : null;
+    k.push(['Whales', lp == null ? '–' : nf(lp * 100, 0) + ' % long', `<em>${fUsd(W.long)} long · ${fUsd(W.short)} short</em>`]);
+    k.push(['Whale-Hebel Ø', W.avg_lev == null ? '–' : nf(W.avg_lev, 1, 1) + '×', `<em>uPnL ${fSigned(W.pnl)}</em>`]);
+  }
+  if (so) {
+    if (so.galaxy_score != null) k.push(['Galaxy Score', nf(so.galaxy_score, 0), `<em>Social und Markt, 0–100${so.galaxy_score_previous != null ? ', zuvor ' + nf(so.galaxy_score_previous, 0) : ''}</em>`]);
+    if (so.sentiment != null) k.push(['Social-Stimmung', nf(so.sentiment, 0) + ' % positiv', `<em>${fCount(so.social_volume_24h)} Posts in 24h</em>`]);
+  }
+  $('#kpis2').innerHTML = k.length ? k.map(([a, b, c]) => `<div class="kpi"><small>${a}</small><b>${esc(b)}</b>${c}</div>`).join('') : '<p class="note">Für diesen Coin liegen noch keine Börsen-Daten vor.</p>';
+  $('#dvWhen').textContent = 'Coinalyze, CoinGlass, LunarCrush';
+  // Liquidationspreise der Whales rund um den Kurs
+  const px = e.px, L = W && W.liqs ? W.liqs : [];
+  const bands = [0.02, 0.05, 0.1, 0.2];
+  const zone = side => bands.map((b, i) => {
+    const lo = i ? bands[i - 1] : 0;
+    const v = L.filter(([liq, , sd]) => sd === side && liq > 0 && (side === 'short' ? liq / px - 1 : 1 - liq / px) > lo && (side === 'short' ? liq / px - 1 : 1 - liq / px) <= b).reduce((a, x) => a + x[1], 0);
+    return [`${side === 'short' ? '+' : '−'}${nf(lo * 100, 0)}–${nf(b * 100, 0)} %`, v];
+  });
+  if (px && L.length) {
+    const zs = zone('short'), zl = zone('long'), mx = Math.max(1, ...zs.map(z => z[1]), ...zl.map(z => z[1]));
+    const box = (title, z, col) => `<div class="lz"><small>${title}</small>` + z.map(([lab, v]) => `<div class="lzr" style="color:${col}"><span style="color:#c9ccd4">${lab}</span>`
+      + `<span class="obar"><i style="width:${v / mx * 100}%"></i></span><span style="color:#c9ccd4">${v ? fUsd(v) : '–'}</span></div>`).join('') + '</div>';
+    $('#whLiq').innerHTML = box('Whale-Shorts, die oberhalb liquidiert würden', zs, COL.bear) + box('Whale-Longs, die unterhalb liquidiert würden', zl, COL.bull);
+  } else $('#whLiq').innerHTML = '';
+}
+function flowContext() {
+  const L = [];
+  const dvs = SUM ? SUM.coins.map(e => [e.coin, e['1d'] && e['1d'].dv, e['4h'] && e['4h'].dv]).filter(x => x[1]) : [];
+  if (dvs.length) L.push('Derivate alle Börsen (Coinalyze/CoinGlass; OI, Veränderung zum Vortag, Liquidationen 24h Longs/Shorts, Taker-Kaufanteil 24h): '
+    + dvs.slice(0, 15).map(([c, a, b]) => `${c} OI ${fUsd(a.oi)} (${fPct(a.oi_chg, 1)}), Liq ${fUsd(b ? b.liq24_l : a.liq_l)}/${fUsd(b ? b.liq24_s : a.liq_s)}${b && b.taker_buy ? ', Taker ' + nf(b.taker_buy * 100, 1, 1) + ' %' : ''}`).join('; ') + '.');
+  if (WHALES && WHALES.coins) L.push('Hyperliquid-Whales (CoinGlass; Long/Short in Mio. $, Ø Hebel): ' + Object.entries(WHALES.coins).sort((a, b) => (b[1].long + b[1].short) - (a[1].long + a[1].short)).slice(0, 8)
+    .map(([c, x]) => `${c} ${Math.round(x.long / 1e6)}/${Math.round(x.short / 1e6)}, ${x.avg_lev}×`).join('; ') + '.');
+  if (WHALES && WHALES.alerts) L.push('Letzte Whale-Trades: ' + WHALES.alerts.slice(0, 6).map(a => `${a.coin} ${a.action === 'open' ? 'eröffnet' : 'schließt'} ${a.side} ${nf(a.value / 1e6, 1, 1)} Mio. $`).join('; ') + '.');
+  if (SOCIAL && SOCIAL.coins) L.push('Social (LunarCrush; Galaxy Score / positive Stimmung %): ' + ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP'].filter(c => SOCIAL.coins[c]).map(c => `${c} ${SOCIAL.coins[c].galaxy_score}/${SOCIAL.coins[c].sentiment}`).join('; ') + '.');
+  if (SOCIAL && SOCIAL.posts) L.push('Meistgelesene X-Posts: ' + SOCIAL.posts.slice(0, 8).map(p => `[${p.author}] ${p.text.slice(0, 160)}`).join(' | '));
+  return L.join('\n');
+}
 
 // ------------------------------------------------------------------ Treiber (Makro, Geopolitik, Flüsse)
 const MON_DE = { January: 'Januar', February: 'Februar', March: 'März', April: 'April', May: 'Mai', June: 'Juni', July: 'Juli', August: 'August', September: 'September', October: 'Oktober', November: 'November', December: 'Dezember' };
@@ -804,6 +895,7 @@ const PM_TITLES = [
   [/US announces end of Iranian blockade by/i, () => 'USA verkünden Ende der Iran-Blockade bis …'],
   [/Will the U\.S\. invade Iran before (\d{4})\?/i, m => `US-Bodeninvasion im Iran vor ${m[1]}?`],
   [/Putin out as President of Russia by/i, () => 'Putin nicht mehr Präsident bis …'],
+  [/US-Canada diplomatic agreement to lower tariffs by/i, () => 'Abkommen USA–Kanada über niedrigere Zölle bis …'],
   [/U\.S\. tariff rate on China on (\w+) (\d+), (\d{4})\?/i, m => `US-Zoll auf China am ${m[2]}. ${MON_S[m[1]] || m[1]} ${m[3]}`],
   [/What price will Bitcoin hit in (\d{4})\?/i, m => `Bitcoin-Preis, der ${m[1]} erreicht wird`],
   [/What price will Bitcoin hit in (\w+)\?/i, m => `Bitcoin-Preis, der im ${MON_DE[m[1]] || m[1]} erreicht wird`],
@@ -815,7 +907,7 @@ function deTitle(t) {
 function deLabel(l) {
   let s = String(l);
   const bps = s.match(/^(\d+)(\+?) bps (increase|decrease)$/i);
-  if (bps) return `${bps[3].toLowerCase() === 'increase' ? '+' : '−'}${nf(Number(bps[1]) / 100, 2, 2)} %-Pkt.${bps[2] ? ' oder mehr' : ''}`;
+  if (bps) return `${bps[2] ? '≥ ' : ''}${bps[3].toLowerCase() === 'increase' ? '+' : '−'}${nf(Number(bps[1]) / 100, 2, 2)} %-Pkt.`;
   if (/^no change$/i.test(s)) return 'unverändert';
   const dt = s.match(/^(\w+) (\d{1,2})(?:, (\d{4}))?$/);
   if (dt && MON_S[dt[1]]) return `${dt[2]}. ${MON_S[dt[1]]}${dt[3] ? ' ' + dt[3] : ''}`;

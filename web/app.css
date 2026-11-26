@@ -157,7 +157,7 @@ th:first-child,td:first-child{text-align:left}
 /* Startseite */
 .ptitle{font:600 22px/1.2 "Inter Tight",sans-serif;margin:0;padding:8px 2px}
 .hgrid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}
-.ngrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.ngrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .hverdict{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:2px 0 14px}
 .hverdict b{font:600 clamp(34px,4.6vw,50px)/1.05 "Inter Tight",sans-serif;text-wrap:balance}
 .hverdict span{color:#c3c6ce;font-size:14.5px;max-width:62ch}
@@ -214,6 +214,7 @@ th:first-child,td:first-child{text-align:left}
 .nrow:hover .nt{text-decoration:underline;text-underline-offset:3px}
 .nrow .nm{display:block;font-size:12px;color:var(--mut)}
 .nrow .nt{display:block;font-size:14px;line-height:1.4;margin-top:2px}
+@media (max-width:1240px){.ngrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ngrid .xpanel{grid-column:1/-1}}
 @media (max-width:980px){.hgrid,.ngrid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.hstats{grid-template-columns:repeat(2,minmax(0,1fr))}.scen{grid-template-columns:minmax(0,1fr)}.tl{grid-template-columns:minmax(0,1fr)}.brow{grid-template-columns:5em minmax(0,1fr) 7.5em}.tile{flex-basis:calc(var(--w) * 9px + 50px);min-height:48px}}
 [hidden]{display:none!important}
@@ -249,3 +250,36 @@ th:first-child,td:first-child{text-align:left}
 .srcs td:first-child{font-weight:600}
 @media (max-width:1100px){.dgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media (max-width:700px){.dgrid{grid-template-columns:minmax(0,1fr)}}
+
+/* X-Feed */
+.xrow{display:block;padding:10px 0;border-bottom:1px solid #1f2127;color:var(--ink);text-decoration:none}
+.xrow:last-child{border-bottom:0}
+.xrow:hover .xt{text-decoration:underline;text-underline-offset:3px}
+.xrow .xm{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut);min-width:0}
+.xrow .xm b{color:#d5d7dd;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:14em}
+.xrow .xm .tag{font-size:10.5px;font-weight:600;color:#9fb0d0;border:1px solid #33405a;border-radius:5px;padding:0 5px}
+.xrow .xt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;font-size:14px;line-height:1.42;margin-top:3px;overflow-wrap:anywhere}
+
+/* Whales */
+.wgrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px 24px}
+.whales h3{font:600 13px/1.3 Inter,sans-serif;color:var(--mut);margin:2px 0 8px}
+.wrow{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;padding:8px 6px;border:0;border-bottom:1px solid #1f2127;background:none;text-align:left;cursor:pointer;font-size:13px;color:#c9ccd4}
+.wrow:hover{background:var(--panel2)}
+.wrow b{font:600 14px "Inter Tight",sans-serif;color:var(--ink)}
+.wbar{display:flex;height:8px;border-radius:5px;overflow:hidden;background:#24272e}
+.wbar i{display:block;height:100%}
+.wrow em{font-style:normal;font-size:12px;color:var(--mut);white-space:nowrap;text-align:right}
+.wsub{grid-column:2/-1;display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--mut);margin-top:-4px}
+.arow{display:grid;grid-template-columns:3.6em minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:7px 0;border-bottom:1px solid #1f2127;font-size:13px}
+.arow:last-child{border-bottom:0}
+.arow .at{color:var(--mut);font-size:12px;white-space:nowrap}
+.arow .aa{color:#c9ccd4;min-width:0}
+.arow .aa b{color:var(--ink);font-weight:600}
+.arow .av{font:600 13px "Inter Tight",sans-serif;white-space:nowrap;text-align:right}
+.wliq{margin-top:14px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.wliq .lz{background:var(--panel2);border-radius:11px;padding:10px 12px;font-size:13px;color:#c9ccd4}
+.wliq .lz small{display:block;color:var(--mut);font-size:12px;margin-bottom:6px}
+.wliq .lzr{display:grid;grid-template-columns:5.4em minmax(0,1fr) auto;gap:8px;align-items:center;margin-top:4px;font-size:12.5px}
+.wliq .lzr .obar i{background:currentColor}
+@media (max-width:980px){.wgrid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.wliq{grid-template-columns:minmax(0,1fr)}.wrow{grid-template-columns:3.6em minmax(0,1fr) auto}}
