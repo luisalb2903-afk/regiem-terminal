@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0e11">
+<title>Regime Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@300;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Cpath d=%22M12 3 21 19H3Z%22 fill=%22none%22 stroke=%22%23f3efe6%22 stroke-width=%222%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Ansichten">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 21 19H3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9 16.5 17h-9Z" fill="currentColor" opacity=".35"/></svg></span>
+    <a href="#terminal" data-view="terminal" title="Terminal"><svg viewBox="0 0 24 24"><path d="M4 18 9 12l4 3 7-9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Terminal</span></a>
+    <a href="#scanner" data-view="scanner" title="Scanner"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Scanner</span></a>
+    <a href="#backtest" data-view="backtest" title="Backtest"><svg viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Backtest</span></a>
+    <a href="#info" data-view="info" title="Info"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v6M12 7.5v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Info</span></a>
+  </nav>
+
+  <div class="main">
+    <header class="top">
+      <button class="coinbtn" id="coinBtn" type="button" aria-haspopup="dialog">
+        <span class="cname" id="coinName">BTC</span>
+        <span class="cpx" id="coinPx"></span>
+        <span class="cchg" id="coinChg"></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <div class="seg" id="tfSeg" role="group" aria-label="Zeitebene">
+        <button type="button" data-v="1d">1D</button><button type="button" data-v="4h">4H</button>
+      </div>
+      <div class="seg" id="rangeSeg" role="group" aria-label="Zeitraum">
+        <button type="button" data-v="30">30T</button><button type="button" data-v="90">90T</button><button type="button" data-v="365">1J</button><button type="button" data-v="1095">3J</button><button type="button" data-v="max">MAX</button>
+      </div>
+      <span class="stamp" id="stamp"></span>
+    </header>
+
+    <section class="view" id="v-terminal">
+      <div class="panel">
+        <div class="ph"><h2>Markt &amp; Modelle</h2>
+          <span class="legend"><i class="bull"></i>Bullish <i class="neut"></i>Neutral <i class="bear"></i>Bearish</span></div>
+        <div class="fig big" id="mkFig"><canvas id="mkCv"></canvas><div class="tip" id="mkTip" hidden></div></div>
+      </div>
+      <div class="row2">
+        <div class="panel">
+          <div class="ph"><h2>Modell · <span id="mdName"></span></h2>
+            <div class="ctl">
+              <label class="thr">Schwelle <input id="thrIn" type="number" min="1" max="99" step="1" inputmode="numeric"></label>
+              <label class="sw"><input type="checkbox" id="onIn"><span></span>Im Konsens</label>
+            </div></div>
+          <div class="fig mid" id="mdFig"><canvas id="mdCv"></canvas><div class="tip" id="mdTip" hidden></div></div>
+          <p class="mdesc" id="mdDesc"></p>
+          <div class="mstats" id="mdStats"></div>
+        </div>
+        <div class="panel today">
+          <div class="ph"><h2>Aktuell</h2><span class="muted" id="todayWhen"></span></div>
+          <div class="verdict" id="verdict"></div>
+          <div class="vsub" id="vsub"></div>
+          <div class="mlist" id="mlist" role="list"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="ph"><h2>Hyperliquid</h2><span class="muted" id="liveWhen"></span></div>
+        <div class="kpis" id="kpis"></div>
+        <p class="note" id="crashNote"></p>
+      </div>
+    </section>
+
+    <section class="view" id="v-scanner">
+      <div class="panel">
+        <div class="ph"><h2>Scanner</h2>
+          <div class="ctl">
+            <div class="seg" id="scanTf" role="group" aria-label="Zeitebene Scanner"><button type="button" data-v="1d">1D</button><button type="button" data-v="4h">4H</button></div>
+            <div class="seg" id="scanSort" role="group" aria-label="Sortierung"><button type="button" data-v="oi">OI</button><button type="button" data-v="score">Konsens</button><button type="button" data-v="chg">24h</button></div>
+          </div></div>
+        <p class="note" id="scanNote"></p>
+        <div class="scroll"><table class="scan" id="scanTbl"></table></div>
+      </div>
+    </section>
+
+    <section class="view" id="v-backtest">
+      <div class="panel">
+        <div class="ph"><h2>Backtest · <span id="btName"></span></h2>
+          <div class="ctl">
+            <div class="seg" id="btMode" role="group" aria-label="Modus"><button type="button" data-v="lf">Long/Flat</button><button type="button" data-v="ls">Long/Short</button></div>
+            <div class="seg" id="btRange" role="group" aria-label="Zeitraum Backtest"><button type="button" data-v="365">1J</button><button type="button" data-v="1095">3J</button><button type="button" data-v="max">MAX</button></div>
+          </div></div>
+        <div class="kpis" id="btKpis"></div>
+        <div class="fig mid" id="eqFig"><canvas id="eqCv"></canvas><div class="tip" id="eqTip" hidden></div></div>
+        <div class="btopts">
+          <label class="thr">Kosten je Seite <input id="costIn" type="number" min="0" max="1" step="0.005" inputmode="decimal"> %</label>
+          <label class="sw"><input type="checkbox" id="fundIn"><span></span>Funding einrechnen</label>
+        </div>
+        <p class="note" id="btNote"></p>
+      </div>
+      <div class="panel">
+        <div class="ph"><h2>Jedes Modell einzeln</h2></div>
+        <div class="scroll"><table class="bt" id="btTbl"></table></div>
+        <p class="note">Trefferquote: Anteil der Signale, nach denen der Kurs in die angezeigte Richtung lief (1D: 7 Tage, 4H: 24 Stunden). Vorsprung: Ø-Rendite nach bullishen minus nach bearishen Signalen.</p>
+      </div>
+    </section>
+
+    <section class="view" id="v-info">
+      <div class="panel prose">
+        <div class="ph"><h2>So arbeitet das Terminal</h2></div>
+        <p>Sieben Modelle bewerten jede Kerze mit einem Wert von 0 bis 100. Liegt ein Modell über seiner Schwelle, stimmt es bullish (beim Crash-Modell umgekehrt). Aus den Stimmen entsteht der Konsens: mindestens zwei Drittel bullish ergibt <b class="tb">Bullish</b>, höchstens ein Drittel ergibt <b class="tr">Bearish</b>, dazwischen <b class="tn">Neutral</b>.</p>
+        <p>Alle Werte sind walk-forward gerechnet: Jede Kerze sieht nur Daten bis zu ihrem eigenen Schluss. HMM, MS-AR und Crash werden monatlich nur mit vergangenen Daten neu geschätzt. Laufende Kerzen fließen erst nach ihrem Schluss ein.</p>
+        <div id="infoModels"></div>
+        <h3>Daten</h3>
+        <ul>
+          <li>Kurse 1D und 4H, Funding, Open Interest, Premium: Hyperliquid-API (Top 40 Perps nach Open Interest).</li>
+          <li>Längere Tageshistorie vor dem Hyperliquid-Listing: Binance-Spot, auf den Hyperliquid-Preis skaliert.</li>
+          <li>Sentiment: Crypto Fear &amp; Greed Index (alternative.me).</li>
+        </ul>
+        <h3>Grenzen dieser Version</h3>
+        <ul>
+          <li>Momentaufnahme. Laufende Updates kommen mit dem eigenen Server.</li>
+          <li>Funding-Historie reicht ein Jahr zurück; ältere Backtest-Abschnitte rechnen mit dem Durchschnitts-Funding des Coins.</li>
+          <li>Open-Interest-Historie sammelt erst der Server ab seinem Start.</li>
+          <li>Coins mit weniger als einem Jahr Historie haben noch kein HMM und kein MS-AR auf 1D.</li>
+        </ul>
+        <p class="muted">Kein Anlagerat. Backtests zeigen die Vergangenheit, nicht die Zukunft.</p>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="sheet" id="coinSheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-label="Coin wählen">
+    <div class="sheet-head"><input id="coinSearch" type="search" placeholder="Coin suchen" autocomplete="off"><button type="button" class="x" id="sheetClose" aria-label="Schließen">✕</button></div>
+    <div class="sheet-list" id="coinList"></div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
