@@ -16,8 +16,7 @@ HL_INFO = "https://api.hyperliquid.xyz/info"
 BINANCE = "https://data-api.binance.vision/api/v3"
 FNG = "https://api.alternative.me/fng/?limit=0&format=json"
 
-RAW = Path(os.environ.get("HLT_RAW", Path(__file__).resolve().parents[1] / "data" / "raw"))
-RAW.mkdir(parents=True, exist_ok=True)
+from config import RAW
 
 _session = requests.Session()
 _session.headers["Content-Type"] = "application/json"

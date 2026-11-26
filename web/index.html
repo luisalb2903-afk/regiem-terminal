@@ -70,6 +70,15 @@
           <div class="cal" id="calList"></div>
         </div>
       </div>
+      <div class="panel drivers">
+        <div class="ph"><h2>Treiber: Makro, Geopolitik und Flüsse</h2><span class="muted" id="drvWhen"></span></div>
+        <div class="dgrid">
+          <div><h3>Makro</h3><div class="mlist2" id="drvMacro"></div></div>
+          <div><h3>Geopolitik und Schiffsrouten</h3><div id="drvGeo"></div></div>
+          <div><h3>Wahrscheinlichkeiten (Polymarket)</h3><div id="drvOdds"></div></div>
+        </div>
+        <div class="dfoot" id="drvFoot"></div>
+      </div>
       <div class="ngrid">
         <div class="panel"><div class="ph"><h2>Krypto-News</h2><span class="muted" id="newsWhen"></span></div><div class="news" id="newsCrypto"></div></div>
         <div class="panel"><div class="ph"><h2>Makro &amp; Welt</h2></div><div class="news" id="newsWorld"></div></div>
@@ -147,6 +156,8 @@
         <p>Sieben Modelle bewerten jede Kerze mit einem Wert von 0 bis 100. Liegt ein Modell über seiner Schwelle, stimmt es bullish (beim Crash-Modell umgekehrt). Aus den Stimmen entsteht der Konsens: mindestens zwei Drittel bullish ergibt <b class="tb">Bullish</b>, höchstens ein Drittel ergibt <b class="tr">Bearish</b>, dazwischen <b class="tn">Neutral</b>.</p>
         <p>Alle Werte sind walk-forward gerechnet: Jede Kerze sieht nur Daten bis zu ihrem eigenen Schluss. HMM, MS-AR und Crash werden monatlich nur mit vergangenen Daten neu geschätzt. Laufende Kerzen fließen erst nach ihrem Schluss ein.</p>
         <div id="infoModels"></div>
+        <h3>Status der Datenquellen</h3>
+        <div class="scroll"><table class="srcs" id="srcTbl"></table></div>
         <h3>Daten</h3>
         <ul>
           <li>Kurse 1D und 4H, Funding, Open Interest, Premium: Hyperliquid-API (Top 40 Perps nach Open Interest).</li>
@@ -154,6 +165,8 @@
           <li>Sentiment: Crypto Fear &amp; Greed Index (alternative.me).</li>
           <li>News: RSS von CoinDesk, Cointelegraph, The Block, Decrypt, Bitcoin Magazine, ForexLive, MarketWatch, BBC, Al Jazeera, Handelsblatt und tagesschau (nur Schlagzeile und Link; allgemeine Quellen gefiltert auf Markt- und Geopolitik-Bezug).</li>
           <li>Termine: Wochenkalender von Forex Factory plus offizielle Termine von BLS und Fed.</li>
+          <li>Makro: FRED (Dollar, Zinsen, VIX, Öl, Kreditrisiko, Fed-Liquidität). Optionen: Deribit. Stablecoins: DefiLlama. Positionierung: OKX und Coinalyze (Open Interest, Liquidationen, Long/Short über Hyperliquid, Binance, Bybit, OKX).</li>
+          <li>Geopolitik: Geopolitical Risk Index (Caldara &amp; Iacoviello), Schiffsdurchfahrten durch Meerengen von IMF PortWatch, Wahrscheinlichkeiten von Polymarket. ETF-Flüsse: SoSoValue.</li>
         </ul>
         <h3>Grenzen dieser Version</h3>
         <ul>

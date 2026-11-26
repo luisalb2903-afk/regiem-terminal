@@ -15,8 +15,7 @@ import numpy as np
 
 from collector import sources as S
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "web" / "data"
+from config import OUT
 
 # Wichtige US-Termine (offizielle Kalender von BLS und Fed); Zeiten in UTC
 KEY_EVENTS = [

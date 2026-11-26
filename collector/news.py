@@ -16,7 +16,7 @@ from pathlib import Path
 
 import requests
 
-OUT = Path(__file__).resolve().parents[1] / "web" / "data"
+from config import OUT
 
 FEEDS = {
     "crypto": [

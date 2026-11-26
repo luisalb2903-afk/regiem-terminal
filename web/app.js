@@ -31,7 +31,7 @@ try {
 const save = () => { try { localStorage.setItem('rt-state', JSON.stringify(S)); } catch (e) { /* egal */ } };
 
 let SUM = null, VIEW = 'start', D = null, BT = null, tok = 0, LIVE = false;
-let HOME = null, NEWS = null, BRIEF = null, SAMPLE = null;
+let HOME = null, NEWS = null, BRIEF = null, SAMPLE = null, MACRO = null, ETF = null, STATUS = null;
 const CACHE = {};
 const LAY = {};
 
@@ -532,6 +532,7 @@ function drawEquity(hover) {
 // ------------------------------------------------------------------ Info, Kopf, Coin-Auswahl
 function renderInfo() {
   $('#infoModels').innerHTML = '<h3>Die sieben Modelle</h3><dl class="mdef">' + MODELS.map(m => `<dt>${esc(m.n)}</dt><dd>${esc(m.d)}</dd>`).join('') + '</dl>';
+  renderSources();
 }
 function renderHeader() {
   const e = coinCtx();
@@ -567,8 +568,8 @@ const F_EVT = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: '2-digit
 const F_EVT_T = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 const loadJSON = p => fetch(p, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
 function loadHome() {
-  return Promise.all(['data/home.json', 'data/news.json', 'data/briefing.json'].map(p => loadJSON(p).catch(() => null)))
-    .then(([h, n, b]) => { HOME = h; NEWS = n; if (b && (!BRIEF || !BRIEF.live || b.ts > BRIEF.ts)) BRIEF = b; });
+  return Promise.all(['data/home.json', 'data/news.json', 'data/briefing.json', 'data/macro.json', 'data/etf.json', 'data/status.json'].map(p => loadJSON(p).catch(() => null)))
+    .then(([h, n, b, m, e, st]) => { HOME = h; NEWS = n; MACRO = m; ETF = e; STATUS = st; if (b && (!BRIEF || !BRIEF.live || b.ts > BRIEF.ts)) BRIEF = b; });
 }
 function regFor(e, tf) {
   const inf = e && e[tf];
@@ -650,6 +651,7 @@ function renderStart() {
     }).join('');
   } else $('#hotList').innerHTML = '<p class="note">Keine Daten.</p>';
   renderBrief(BRIEF);
+  renderDrivers();
   // Termine
   const ev = HOME && HOME.events ? HOME.events : [];
   $('#calList').innerHTML = ev.length ? ev.slice(0, 8).map(e => {
@@ -711,6 +713,8 @@ function aiContext() {
   }
   if (HOME && HOME.hot) L.push('Heißeste Coins heute: ' + HOME.hot.map(h => `${h.coin} (Volumen ${nf(h.volRatio, 1, 1)}× Ø, ${fPct(h.chg, 1)})`).join(', ') + '.');
   if (HOME && HOME.events) L.push('Termine: ' + HOME.events.slice(0, 8).map(e => `${F_EVT.format(e.ts * 1000)} ${F_EVT_T.format(e.ts * 1000)} ${e.cc} ${e.title}${e.forecast ? ' (Prognose ' + e.forecast + ', zuvor ' + e.previous + ')' : ''}`).join('; ') + '.');
+  const mc = macroContext();
+  if (mc) L.push(mc);
   if (NEWS) {
     L.push('Krypto-Schlagzeilen: ' + (NEWS.groups.crypto || []).slice(0, 10).map(n => `[${n.src}] ${n.title}`).join(' | '));
     L.push('Welt/Wirtschaft-Schlagzeilen: ' + (NEWS.groups.world || []).slice(0, 8).map(n => `[${n.src}] ${n.title}`).join(' | '));
@@ -789,6 +793,141 @@ $('#aiRefresh').addEventListener('click', refreshBrief);
 const openCoin = coin => { S.coin = coin; save(); location.hash = 'terminal'; };
 $('#mosaic').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) openCoin(t.dataset.coin); });
 $('#hotList').addEventListener('click', e => { const t = e.target.closest('.hrow'); if (t) openCoin(t.dataset.coin); });
+
+// ------------------------------------------------------------------ Treiber (Makro, Geopolitik, Flüsse)
+const MON_DE = { January: 'Januar', February: 'Februar', March: 'März', April: 'April', May: 'Mai', June: 'Juni', July: 'Juli', August: 'August', September: 'September', October: 'Oktober', November: 'November', December: 'Dezember' };
+const MON_S = { January: 'Jan.', February: 'Feb.', March: 'März', April: 'Apr.', May: 'Mai', June: 'Juni', July: 'Juli', August: 'Aug.', September: 'Sep.', October: 'Okt.', November: 'Nov.', December: 'Dez.' };
+const PM_TITLES = [
+  [/^Fed Decision in (\w+)\?/i, m => `Fed-Entscheid im ${MON_DE[m[1]] || m[1]}`],
+  [/^(\w+) Inflation US - Annual/i, m => `US-Inflation ${MON_DE[m[1]] || m[1]} (Jahresrate)`],
+  [/Israel x Iran ceasefire continues through/i, () => 'Waffenruhe Israel–Iran hält bis …'],
+  [/US announces end of Iranian blockade by/i, () => 'USA verkünden Ende der Iran-Blockade bis …'],
+  [/Will the U\.S\. invade Iran before (\d{4})\?/i, m => `US-Bodeninvasion im Iran vor ${m[1]}?`],
+  [/Putin out as President of Russia by/i, () => 'Putin nicht mehr Präsident bis …'],
+  [/U\.S\. tariff rate on China on (\w+) (\d+), (\d{4})\?/i, m => `US-Zoll auf China am ${m[2]}. ${MON_S[m[1]] || m[1]} ${m[3]}`],
+  [/What price will Bitcoin hit in (\d{4})\?/i, m => `Bitcoin-Preis, der ${m[1]} erreicht wird`],
+  [/What price will Bitcoin hit in (\w+)\?/i, m => `Bitcoin-Preis, der im ${MON_DE[m[1]] || m[1]} erreicht wird`],
+];
+function deTitle(t) {
+  for (const [rx, f] of PM_TITLES) { const m = String(t).match(rx); if (m) return f(m); }
+  return t;
+}
+function deLabel(l) {
+  let s = String(l);
+  const bps = s.match(/^(\d+)(\+?) bps (increase|decrease)$/i);
+  if (bps) return `${bps[3].toLowerCase() === 'increase' ? '+' : '−'}${nf(Number(bps[1]) / 100, 2, 2)} %-Pkt.${bps[2] ? ' oder mehr' : ''}`;
+  if (/^no change$/i.test(s)) return 'unverändert';
+  const dt = s.match(/^(\w+) (\d{1,2})(?:, (\d{4}))?$/);
+  if (dt && MON_S[dt[1]]) return `${dt[2]}. ${MON_S[dt[1]]}${dt[3] ? ' ' + dt[3] : ''}`;
+  const pct = s.match(/^([<>]?)(\d+(?:\.\d+)?)%$/);
+  if (pct) return `${pct[1]}${nf(Number(pct[2]), 1, 1)} %`;
+  return s.replace(/(\d),(\d{3})/g, '$1.$2').replace(/–/g, '–');
+}
+function spark(arr, col) {
+  const a = (arr || []).filter(v => v != null && isFinite(v));
+  if (a.length < 2) return '';
+  const w = 64, h = 20, lo = Math.min(...a), hi = Math.max(...a), r = hi - lo || 1;
+  const pts = a.map((v, i) => `${(i / (a.length - 1) * w).toFixed(1)},${(h - 2 - (v - lo) / r * (h - 4)).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${col || '#8f9bb3'}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+// Wirkung auf Krypto: +1 = steigend ist Rückenwind, −1 = steigend ist Gegenwind
+const MACRO_ROWS = [
+  ['dxy', 'US-Dollar (breit)', -1, 0.5, v => nf(v, 1, 1), c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 1, 1)],
+  ['us10y', 'US-Rendite 10 J.', -1, 0.05, v => nf(v, 2, 2) + ' %', c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 2, 2) + ' Pkt.'],
+  ['us2y', 'US-Rendite 2 J.', -1, 0.05, v => nf(v, 2, 2) + ' %', c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 2, 2) + ' Pkt.'],
+  ['vix', 'VIX (Aktien-Angst)', -1, 1, v => nf(v, 1, 1), c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 1, 1)],
+  ['brent', 'Brent-Öl', -1, 2, v => nf(v, 1, 1) + ' $', c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 1, 1) + ' $'],
+  ['hy', 'Kreditrisiko (HY-Spread)', -1, 0.1, v => nf(v, 2, 2) + ' %', c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 2, 2) + ' Pkt.'],
+  ['be10', 'Inflationserwartung 10 J.', -1, 0.05, v => nf(v, 2, 2) + ' %', c => (c > 0 ? '+' : '−') + nf(Math.abs(c), 2, 2) + ' Pkt.'],
+  ['spx', 'S&P 500', 1, null, v => nf(v, 0), null],
+];
+function effDot(dir, chg, eps) {
+  if (chg == null || !isFinite(chg) || (eps != null && Math.abs(chg) < eps)) return '#6b707c';
+  return dir * chg > 0 ? COL.bull : COL.bear;
+}
+function renderDrivers() {
+  const m = MACRO;
+  if (!m) { $('#drvMacro').innerHTML = '<p class="note">Keine Makrodaten geladen.</p>'; return; }
+  $('#drvWhen').textContent = 'Stand ' + F_STAMP.format(m.ts * 1000);
+  const rows = [];
+  const fr = m.fred || {};
+  for (const [k, name, dir, eps, fv, fc] of MACRO_ROWS) {
+    const x = fr[k];
+    if (!x) continue;
+    let chg = x.chg30, ctext;
+    if (k === 'spx') { chg = x.chg30_pct; ctext = fPct(chg, 1); }
+    else ctext = chg == null ? '' : fc(chg);
+    rows.push([name, fv(x.v), ctext, effDot(dir, k === 'spx' ? chg : chg, k === 'spx' ? 0.01 : eps)]);
+  }
+  if (fr.netliq) rows.push(['Fed-Liquidität (netto)', nf(fr.netliq.v, 0) + ' Mrd. $', '', '#6b707c']);
+  if (m.stablecoins) rows.push(['Stablecoins im Umlauf', nf(m.stablecoins.mcap / 1e9, 0) + ' Mrd. $', fPct(m.stablecoins.chg30, 1), effDot(1, m.stablecoins.chg30, 0.005)]);
+  if (m.deribit && m.deribit.BTC) { const d = m.deribit.BTC; rows.push(['BTC-Optionsvola (DVOL)', nf(d.dvol, 0), d.dvol_30d ? (d.dvol >= d.dvol_30d ? '+' : '−') + nf(Math.abs(d.dvol - d.dvol_30d), 0) : '', effDot(-1, d.dvol_30d ? d.dvol - d.dvol_30d : null, 2)]); }
+  $('#drvMacro').innerHTML = rows.map(([n, v, c, col]) => `<div class="mrow2"><span class="k"><i style="background:${col}"></i>${esc(n)}</span><span class="v">${esc(v)}</span><span class="c">${esc(c)}</span></div>`).join('')
+    + '<p class="note">Punkt grün = Rückenwind für Krypto, rot = Gegenwind (Veränderung über 30 Tage).</p>';
+  // Geopolitik
+  let g = '';
+  if (m.gpr) {
+    const p = m.gpr.pct3y;
+    g += `<div class="geo-top">Geopolitischer Risiko-Index (7 Tage)<b>${nf(m.gpr.ma7, 0)}</b>höher als an ${nf(p * 100, 0)} % der Tage der letzten 3 Jahre`
+      + (m.gpr.ma7_30d ? ` · vor 30 Tagen ${nf(m.gpr.ma7_30d, 0)}` : '') + '</div>';
+  }
+  if (m.portwatch) {
+    g += m.portwatch.map(c => {
+      const v = c.vs1y, col = v == null ? COL.mut : v <= -0.2 ? COL.bear : v >= 0.1 ? COL.bull : '#c9ccd4';
+      return `<div class="chk"><span class="n">${esc(c.name)}<br><small>${nf(c.ma7, 0)} Schiffe/Tag · ${nf(c.tanker7, 0)} Tanker</small></span>${spark(c.series, col)}`
+        + `<span class="p" style="color:${col}">${fPct(v, 0)}</span></div>`;
+    }).join('') + '<p class="note">Durchfahrten (7-Tage-Schnitt) gegenüber dem Schnitt der letzten 12 Monate. Quelle: IMF PortWatch.</p>';
+  }
+  $('#drvGeo').innerHTML = g || '<p class="note">Keine Daten.</p>';
+  // Wahrscheinlichkeiten
+  const ev = (m.polymarket || []).filter(e => !/prime minister|election|leader/i.test(e.title)).slice(0, 8);
+  $('#drvOdds').innerHTML = ev.length ? ev.map(e => {
+    const href = /^https:\/\//.test(e.url) ? e.url : '#';
+    return `<div class="odd"><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(deTitle(e.title))}</a>`
+      + e.outcomes.slice(0, 3).map(o => `<div class="orow"><span>${esc(deLabel(o.label))}</span><span class="obar"><i style="width:${Math.max(2, o.p * 100)}%"></i></span><b>${nf(o.p * 100, 0)} %</b></div>`).join('') + '</div>';
+  }).join('') : '<p class="note">Keine Daten.</p>';
+  // Fußzeile: Flüsse und Positionierung
+  const foot = [];
+  if (ETF) for (const sym of ['BTC', 'ETH']) {
+    const x = ETF[sym];
+    if (x) foot.push([`${sym}-ETFs (USA)`, (x.last >= 0 ? '+' : '−') + nf(Math.abs(x.last) / 1e6, 0) + ' Mio. $', `5 Tage ${x.sum5 >= 0 ? '+' : '−'}${nf(Math.abs(x.sum5) / 1e6, 0)} Mio. $`, x.last >= 0]);
+  }
+  const dvs = SUM ? SUM.coins.map(e => e['1d'] && e['1d'].dv).filter(Boolean) : [];
+  if (dvs.length) {
+    const oi = dvs.reduce((a, d) => a + (d.oi || 0), 0);
+    const prev = dvs.reduce((a, d) => a + (d.oi && d.oi_chg != null ? d.oi / (1 + d.oi_chg) : (d.oi || 0)), 0);
+    const ll = dvs.reduce((a, d) => a + (d.liq_l || 0), 0), ls = dvs.reduce((a, d) => a + (d.liq_s || 0), 0);
+    foot.push(['Open Interest alle Börsen', fUsd(oi), `zum Vortag ${fPct(prev ? oi / prev - 1 : null, 1)}`, null]);
+    foot.push(['Liquidationen (letzter Tag)', fUsd(ll + ls), `Longs ${fUsd(ll)} · Shorts ${fUsd(ls)}`, ll < ls]);
+  }
+  if (m.okx && m.okx.BTC) foot.push(['BTC Long/Short-Konten (OKX)', nf(m.okx.BTC.ls_ratio, 2, 2), `Ø 30 Tage ${nf(m.okx.BTC.ls_30d_avg, 2, 2)}`, null]);
+  if (m.deribit && m.deribit.BTC) foot.push(['BTC-Optionen Put/Call (OI)', nf(m.deribit.BTC.pc_oi, 2, 2), 'über 1 = mehr Absicherung', null]);
+  $('#drvFoot').innerHTML = foot.map(([a, b, c, good]) => `<div class="kpi"><small>${esc(a)}</small><b class="${good == null ? '' : good ? 'up' : 'dn'}">${esc(b)}</b><em>${esc(c)}</em></div>`).join('');
+}
+const SRC_NAMES = { polymarket: 'Polymarket', deribit: 'Deribit', stablecoins: 'DefiLlama', okx: 'OKX', fred: 'FRED', gpr: 'GPR-Index', portwatch: 'IMF PortWatch', coinalyze: 'Coinalyze', sosovalue: 'SoSoValue', coinglass: 'CoinGlass', lunarcrush: 'LunarCrush', cryptopanic: 'CryptoPanic', news: 'News (RSS)', hyperliquid: 'Hyperliquid' };
+function renderSources() {
+  const el = $('#srcTbl');
+  if (!el) return;
+  if (!STATUS) { el.innerHTML = '<tbody><tr><td class="muted">Kein Status verfügbar.</td></tr></tbody>'; return; }
+  el.innerHTML = '<thead><tr><th>Quelle</th><th>Status</th><th>Zuletzt ok</th><th>Hinweis</th></tr></thead><tbody>'
+    + Object.entries(STATUS).map(([k, v]) => `<tr><td>${esc(SRC_NAMES[k] || k)}</td><td class="${v.ok ? 'up' : 'dn'}">${v.ok ? 'läuft' : 'Fehler'}</td>`
+      + `<td>${v.last_ok ? esc(F_STAMP.format(v.last_ok * 1000)) : '–'}</td><td class="muted" style="text-align:left;white-space:normal">${esc(v.detail || '')}</td></tr>`).join('') + '</tbody>';
+}
+function macroContext() {
+  const m = MACRO, L = [];
+  if (!m) return '';
+  const fr = m.fred || {};
+  const fx = k => fr[k] ? `${fr[k].name} ${fr[k].v} (30 T: ${fr[k].chg30 != null ? (fr[k].chg30 > 0 ? '+' : '') + Math.round(fr[k].chg30 * 100) / 100 : '–'})` : null;
+  L.push('Makro (FRED): ' + ['dxy', 'us10y', 'us2y', 'vix', 'brent', 'hy', 'be10', 'spx'].map(fx).filter(Boolean).join('; ') + (fr.netliq ? `; Fed-Netto-Liquidität ${fr.netliq.v} Mrd. $` : '') + '.');
+  if (m.stablecoins) L.push(`Stablecoins: ${Math.round(m.stablecoins.mcap / 1e9)} Mrd. $, 7 T ${fPct(m.stablecoins.chg7, 1)}, 30 T ${fPct(m.stablecoins.chg30, 1)}.`);
+  if (m.deribit) L.push('Optionen (Deribit): ' + Object.entries(m.deribit).map(([c, d]) => `${c} DVOL ${d.dvol} (vor 30 T ${d.dvol_30d}), Put/Call-OI ${d.pc_oi}`).join('; ') + '.');
+  if (m.okx) L.push('OKX Long/Short-Konten: ' + Object.entries(m.okx).map(([c, d]) => `${c} ${d.ls_ratio} (Ø 30 T ${Math.round(d.ls_30d_avg * 100) / 100}), Taker-Kaufanteil ${Math.round(d.taker_buy_share * 1000) / 10} %`).join('; ') + '.');
+  if (m.gpr) L.push(`Geopolitischer Risiko-Index (7 T): ${Math.round(m.gpr.ma7)}, höher als ${Math.round(m.gpr.pct3y * 100)} % der letzten 3 Jahre (vor 30 T ${Math.round(m.gpr.ma7_30d)}).`);
+  if (m.portwatch) L.push('Meerengen (Schiffe/Tag, 7-T-Schnitt vs. 12-Monats-Schnitt): ' + m.portwatch.map(c => `${c.name} ${c.ma7} (${fPct(c.vs1y, 0)})`).join('; ') + '.');
+  if (m.polymarket) L.push('Polymarket: ' + m.polymarket.filter(e => !/prime minister|election|leader/i.test(e.title)).map(e => `${deTitle(e.title)}: ` + e.outcomes.slice(0, 3).map(o => `${deLabel(o.label)} ${Math.round(o.p * 100)} %`).join(', ')).join(' | '));
+  if (ETF) L.push('Spot-ETF-Flüsse USA: ' + ['BTC', 'ETH', 'SOL'].filter(s => ETF[s]).map(s => `${s} letzter Tag ${Math.round(ETF[s].last / 1e6)} Mio. $, 5 T ${Math.round(ETF[s].sum5 / 1e6)} Mio. $`).join('; ') + '.');
+  return L.join('\n');
+}
 
 // ------------------------------------------------------------------ Steuerung
 async function render() {

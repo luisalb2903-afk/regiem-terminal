@@ -12,10 +12,8 @@ import numpy as np
 import pandas as pd
 
 from collector import sources as S
+from config import OUT, RAW
 from . import engine as E
-
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "web" / "data"
 BAR_MS = {"1d": 86_400_000, "4h": 14_400_000}
 MODELS = ["sent", "mom", "crash", "hmm", "atr", "msar", "pos"]
 
@@ -61,6 +59,32 @@ def fng_for_bars(t_open: np.ndarray, fng: pd.Series) -> np.ndarray:
     return s.ffill(limit=3).to_numpy(dtype=float)
 
 
+def derivs_for(coin: str, tf: str, t_open: np.ndarray) -> dict:
+    """Aggregierte Derivate (alle Börsen) passend zu den Kerzen; leer, wenn keine Coinalyze-Daten."""
+    p = RAW / "coinalyze" / "agg" / f"{coin}_{tf}.json"
+    if not p.exists():
+        return {}
+    try:
+        rows = {int(r["t"]) * 1000: r for r in json.loads(p.read_text())}
+    except (OSError, json.JSONDecodeError):
+        return {}
+    def col(k):
+        return np.array([rows[t][k] if t in rows and rows[t].get(k) is not None else np.nan for t in t_open], dtype=float)
+    out = {"oi": col("oi"), "liq_l": col("liq_l"), "liq_s": col("liq_s"), "lsr": col("lsr")}
+    # Taker-Kauf/Verkauf über alle großen Börsen (CoinGlass), Grundlage für Kaufdruck und CVD
+    tp = RAW / "coinglass" / f"taker_{tf}.json"
+    if tp.exists():
+        try:
+            tk = json.loads(tp.read_text()).get(coin, {})
+        except (OSError, json.JSONDecodeError):
+            tk = {}
+        if tk:
+            tk = {int(k): v for k, v in tk.items()}
+            out["tbuy"] = np.array([tk[t][0] if t in tk else np.nan for t in t_open], dtype=float)
+            out["tsell"] = np.array([tk[t][1] if t in tk else np.nan for t in t_open], dtype=float)
+    return out
+
+
 def main() -> None:
     t_start = time.time()
     now_ms = int(time.time() * 1000)
@@ -93,7 +117,7 @@ def main() -> None:
                 "msar": E.msar_bull_prob(c, cfg),
                 "pos": E.positioning(fund, cfg),
             }
-            per[tf][coin] = {"df": df, "res": res, "fund": fund}
+            per[tf][coin] = {"df": df, "res": res, "fund": fund, "dv": derivs_for(coin, tf, t)}
             crash_frames[coin] = E.crash_features(df, cfg, momz, fng_b)
             print(f"{tf} {coin:9s} {len(df):5d} Kerzen  {time.time()-t_start:6.1f}s", flush=True)
         cr = E.crash_walk_forward(crash_frames, cfg)
@@ -111,7 +135,7 @@ def main() -> None:
             if coin not in per[tf]:
                 continue
             d = per[tf][coin]
-            df, res, fund = d["df"], d["res"], d["fund"]
+            df, res, fund, dv = d["df"], d["res"], d["fund"], d.get("dv") or {}
             cr = d.get("crash", {})
             fin = fund[np.isfinite(fund)]
             payload = {
@@ -121,6 +145,7 @@ def main() -> None:
                 "f": [None if not np.isfinite(v) else int(round(v * 1e7)) for v in fund],
                 "fmean": float(fin.mean() / (BAR_MS[tf] // 3_600_000)) if len(fin) else E.HL_BASE_FUNDING,
                 "m": {k: ints(res[k]) for k in MODELS if k in res},
+                "dv": {k: [None if not np.isfinite(v) else (round(v, 3) if k == "lsr" else int(round(v))) for v in arr] for k, arr in dv.items()},
                 "src_binance_until": int(df.loc[df.get("src") == "binance", "t"].max() // 1000) if "src" in df and (df.get("src") == "binance").any() else None,
             }
             last = {}
@@ -133,6 +158,19 @@ def main() -> None:
                     "crash_p": None if not np.isfinite(p_last) else round(float(p_last), 4),
                     "crash_base": None if not cr or not np.isfinite(cr["base"][-1]) else round(float(cr["base"][-1]), 4),
                     "crash_thr": None if not cr or not np.isfinite(cr["thr"][-1]) else round(float(cr["thr"][-1]), 4)}
+            if dv and len(dv["oi"]) >= 2:
+                oi, ll, ls, lr = dv["oi"], dv["liq_l"], dv["liq_s"], dv["lsr"]
+                fv = lambda a, i=-1, nd=0: None if len(a) < -i or not np.isfinite(a[i]) else (round(float(a[i]), nd) if nd else round(float(a[i])))
+                win = 6 if tf == "4h" else 1  # 24 Stunden
+                info["dv"] = {"oi": fv(oi),
+                              "oi_chg": float(oi[-1] / oi[-2] - 1) if np.isfinite(oi[-1]) and np.isfinite(oi[-2]) and oi[-2] > 0 else None,
+                              "liq_l": fv(ll), "liq_s": fv(ls), "liq_l_prev": fv(ll, -2), "liq_s_prev": fv(ls, -2),
+                              "liq24_l": round(float(np.nansum(ll[-win:]))), "liq24_s": round(float(np.nansum(ls[-win:]))),
+                              "lsr": fv(lr, -1, 3)}
+                if "tbuy" in dv:
+                    tb, tsl = dv["tbuy"], dv["tsell"]
+                    sb, ss = np.nansum(tb[-win:]), np.nansum(tsl[-win:])
+                    info["dv"]["taker_buy"] = round(float(sb / (sb + ss)), 4) if sb + ss > 0 else None
             payload["info"] = info
             entry[tf] = info
             (OUT / f"{coin}_{tf}.json").write_text(json.dumps(payload, separators=(",", ":")))

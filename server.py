@@ -1,17 +1,21 @@
 """Regime Terminal – Server.
 
-Liefert die Web-App aus und aktualisiert Daten und Modelle automatisch:
-stündlich kurz nach jeder vollen Stunde (UTC), damit neue 4H- und Tageskerzen sofort einfließen.
+Liefert die Web-App aus und hält alle Datenquellen aktuell:
+  stündlich (Minute UPDATE_MINUTE, UTC): Hyperliquid, News, Makro, LunarCrush, CoinGlass, ETF-Flüsse, Modelle, Startseite, KI
+  alle 4 Stunden (nach Schluss der 4H-Kerze): Coinalyze-Derivate aller Börsen, danach Modelle neu
+Beim allerersten Start (leeres Datenverzeichnis) wird die komplette Historie geladen.
 
 Start:  uvicorn server:app --host 0.0.0.0 --port 8000
 Umgebungsvariablen:
   TERMINAL_USER / TERMINAL_PASSWORD   Zugangsschutz (Basic Auth); ohne Angabe offen
+  DATA_DIR                            Datenverzeichnis (auf Railway das Volume, z. B. /data)
   UPDATE_MINUTE                       Minute nach der vollen Stunde für das Update (Standard 2)
-  ANTHROPIC_API_KEY                   aktiviert KI-Einschätzung (alle 4 Std.) und Rückfragen auf der Startseite
-  CLAUDE_MODEL                        Modell für die KI (Standard claude-sonnet-5-5)
+  COINALYZE_API_KEY, COINGLASS_API_KEY, LUNARCRUSH_API_KEY, SOSO_API_KEY   Datenquellen
+  ANTHROPIC_API_KEY, CLAUDE_MODEL     KI-Einschätzung (alle 4 Std.) und Rückfragen; Standard-Modell claude-sonnet-5-5
 """
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 import subprocess
@@ -19,64 +23,134 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
-from fastapi import Body, Depends, FastAPI, HTTPException, status
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi import Body, FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-ROOT = Path(__file__).resolve().parent
+from config import OUT, ROOT
+
 WEB = ROOT / "web"
 USER = os.environ.get("TERMINAL_USER")
 PASSWORD = os.environ.get("TERMINAL_PASSWORD")
 UPDATE_MINUTE = int(os.environ.get("UPDATE_MINUTE", "2"))
+OPEN_PATHS = {"/healthz"}
 
-security = HTTPBasic(auto_error=False)
-STATUS: dict = {"last_ok": None, "last_error": None, "running": False, "duration_s": None}
+STATUS: dict = {"last_ok": None, "last_error": None, "running": False, "duration_s": None, "jobs": {}}
+BUILD_LOCK = threading.Lock()
 
 
-def guard(cred: HTTPBasicCredentials | None = Depends(security)) -> None:
-    if not (USER and PASSWORD):
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def has(key: str) -> bool:
+    return bool(os.environ.get(key))
+
+
+def run_py(args: list[str], timeout: int = 5400) -> None:
+    r = subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"{' '.join(args)}: {(r.stderr or r.stdout)[-1200:]}")
+
+
+def run_job(name: str, steps: list[list[str]]) -> None:
+    """Schritte nacheinander; fällt eine Quelle aus, laufen die anderen weiter."""
+    info = STATUS["jobs"].setdefault(name, {})
+    if info.get("running"):
         return
-    ok = cred is not None and secrets.compare_digest(cred.username, USER) and secrets.compare_digest(cred.password, PASSWORD)
-    if not ok:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, headers={"WWW-Authenticate": "Basic"})
+    info.update(running=True, started=now_iso())
+    if name == "stündlich":
+        STATUS["running"] = True
+    t0, errs = time.time(), []
+    for args in steps:
+        try:
+            if args[1].startswith("models."):
+                with BUILD_LOCK:
+                    run_py(args)
+            else:
+                run_py(args)
+        except Exception as e:  # Fehler sichtbar machen, Server läuft weiter
+            errs.append(str(e)[-800:])
+    info.update(running=False, duration_s=round(time.time() - t0), last_run=now_iso(), errors=errs)
+    if not errs:
+        info["last_ok"] = info["last_run"]
+    if name in ("stündlich", "Erststart"):
+        STATUS.update(running=False, duration_s=info["duration_s"])
+        if errs:
+            STATUS["last_error"] = f"{now_iso()}: " + " | ".join(errs)[-1500:]
+        else:
+            STATUS.update(last_ok=now_iso(), last_error=None)
 
 
-def run_update() -> None:
-    if STATUS["running"]:
-        return
-    STATUS["running"] = True
-    t0 = time.time()
-    try:
-        steps = [["-m", "collector.fetch_all"], ["-m", "models.build"], ["-m", "collector.news"], ["-m", "models.home"]]
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            steps.append(["-m", "models.briefing"])
-        for args in steps:
-            r = subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True, timeout=3000)
-            if r.returncode != 0:
-                raise RuntimeError(r.stderr[-2000:])
-        STATUS["last_ok"] = datetime.now(timezone.utc).isoformat()
-        STATUS["last_error"] = None
-    except Exception as e:  # Fehler sichtbar machen, Server läuft weiter
-        STATUS["last_error"] = f"{datetime.now(timezone.utc).isoformat()}: {e}"
-    finally:
-        STATUS["running"] = False
-        STATUS["duration_s"] = round(time.time() - t0)
+def sources(full: bool = False) -> list[list[str]]:
+    s = [["-m", "collector.fetch_all", "--full", "--skip-funding"] if full else ["-m", "collector.fetch_all"],
+         ["-m", "collector.news"], ["-m", "collector.macro"]]
+    if has("LUNARCRUSH_API_KEY"):
+        s.append(["-m", "collector.lunarcrush"])
+    if has("SOSO_API_KEY"):
+        s.append(["-m", "collector.etf"])
+    if has("COINGLASS_API_KEY"):
+        s.append(["-m", "collector.coinglass"])
+    return s
+
+
+def models() -> list[list[str]]:
+    s = [["-m", "models.build"], ["-m", "models.home"]]
+    if has("ANTHROPIC_API_KEY"):
+        s.append(["-m", "models.briefing"])
+    return s
+
+
+def hourly() -> None:
+    run_job("stündlich", sources() + models())
+
+
+def derivatives(full: bool = False) -> None:
+    if has("COINALYZE_API_KEY"):
+        run_job("Derivate", [["-m", "collector.coinalyze", *(["--full"] if full else [])], ["-m", "models.build"], ["-m", "models.home"]])
+
+
+def bootstrap() -> None:
+    """Erster Start mit leerem Volume: erst Kerzen und Quellen (wenige Minuten), dann Derivate und Funding-Historie."""
+    run_job("Erststart", sources(full=True) + models())
+    derivatives(full=True)
+    run_job("Funding-Historie", [["-m", "collector.fetch_all", "--only-funding"], ["-m", "models.build"]])
 
 
 def scheduler() -> None:
-    if not (WEB / "data" / "summary.json").exists():
-        run_update()
+    if not (OUT / "summary.json").exists():
+        bootstrap()
     while True:
         now = datetime.now(timezone.utc)
         wait = ((UPDATE_MINUTE - now.minute) % 60) * 60 - now.second
         time.sleep(wait if wait > 0 else 3600 + wait)
-        run_update()
+        hour = datetime.now(timezone.utc).hour
+        if hour % 4 == 0:  # 4H-Kerze geschlossen: Derivate parallel holen
+            threading.Thread(target=derivatives, daemon=True).start()
+        hourly()
 
 
-app = FastAPI(title="Regime Terminal", docs_url=None, redoc_url=None, dependencies=[Depends(guard)])
+app = FastAPI(title="Regime Terminal", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if USER and PASSWORD and request.url.path not in OPEN_PATHS:
+        ok = False
+        h = request.headers.get("authorization", "")
+        if h[:6].lower() == "basic ":
+            try:
+                u, _, p = base64.b64decode(h[6:]).decode("utf-8").partition(":")
+                ok = secrets.compare_digest(u.encode(), USER.encode()) & secrets.compare_digest(p.encode(), PASSWORD.encode())
+            except (ValueError, UnicodeDecodeError):
+                ok = False
+        if not ok:
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Regime Terminal", charset="UTF-8"'})
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
 
 
 @app.on_event("startup")
@@ -84,9 +158,14 @@ def _start() -> None:
     threading.Thread(target=scheduler, daemon=True).start()
 
 
+@app.get("/healthz")
+def healthz() -> JSONResponse:
+    return JSONResponse({"ok": True})
+
+
 @app.get("/api/status")
 def api_status() -> JSONResponse:
-    return JSONResponse({**STATUS, "ai": bool(os.environ.get("ANTHROPIC_API_KEY"))})
+    return JSONResponse({**STATUS, "ai": has("ANTHROPIC_API_KEY"), "data": (OUT / "summary.json").exists()})
 
 
 _last_ask = [0.0]
@@ -95,7 +174,7 @@ _last_ask = [0.0]
 @app.post("/api/ask")
 def api_ask(payload: dict = Body(...)) -> JSONResponse:
     """Rückfrage an die KI. Der Prompt kommt von der eigenen Oberfläche (inkl. Marktdaten)."""
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    if not has("ANTHROPIC_API_KEY"):
         return JSONResponse({"error": "KI nicht eingerichtet", "code": "not_granted"}, status_code=503)
     if time.time() - _last_ask[0] < 2:
         return JSONResponse({"error": "Zu viele Anfragen", "code": "rate_limited"}, status_code=429)
@@ -112,7 +191,7 @@ def api_ask(payload: dict = Body(...)) -> JSONResponse:
 
 @app.post("/api/update")
 def api_update() -> JSONResponse:
-    threading.Thread(target=run_update, daemon=True).start()
+    threading.Thread(target=hourly, daemon=True).start()
     return JSONResponse({"started": True})
 
 
@@ -121,4 +200,5 @@ def index() -> FileResponse:
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
 
+app.mount("/data", StaticFiles(directory=OUT, check_dir=False), name="data")
 app.mount("/", StaticFiles(directory=WEB), name="web")

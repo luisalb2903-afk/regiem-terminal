@@ -6,3 +6,5 @@ scikit-learn>=1.4
 numba>=0.59
 fastapi>=0.110
 uvicorn[standard]>=0.29
+xlrd>=2.0
+openpyxl>=3.1
