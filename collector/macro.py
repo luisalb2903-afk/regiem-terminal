@@ -8,6 +8,7 @@ Aufruf: python -m collector.macro
 from __future__ import annotations
 
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -27,7 +28,7 @@ S = requests.Session()
 S.headers["User-Agent"] = "Mozilla/5.0 (RegimeTerminal)"
 
 
-def http_get(url: str, params: dict | None = None, timeout: int = 40, binary: bool = False):
+def http_get(url: str, params: dict | None = None, timeout: int = 40, binary: bool = False, tries: int = 3):
     """GET mit Wiederholung; fällt bei Proxy-Problemen auf curl zurück (HTTP_PREFER_CURL=1: curl zuerst)."""
     last = None
     if os.environ.get("HTTP_PREFER_CURL"):
@@ -38,7 +39,7 @@ def http_get(url: str, params: dict | None = None, timeout: int = 40, binary: bo
                 return out.stdout if binary else out.stdout.decode("utf-8", "replace")
         except (OSError, subprocess.SubprocessError) as e:
             last = e
-    for attempt in range(3):
+    for attempt in range(tries):
         try:
             r = S.get(url, params=params, timeout=timeout)
             r.raise_for_status()
@@ -160,15 +161,28 @@ FRED = {
 }
 
 
+def _fred_series(sid: str, start: str) -> list[tuple[str, float]]:
+    """Offizielle FRED-API mit FRED_API_KEY (zuverlässig von Servern aus), sonst der CSV-Export der Website."""
+    key = os.environ.get("FRED_API_KEY")
+    if key:
+        j = json.loads(http_get("https://api.stlouisfed.org/fred/series/observations",
+                                {"series_id": sid, "api_key": key, "file_type": "json", "observation_start": start}, timeout=20, tries=2))
+        return [(o["date"], float(o["value"])) for o in j.get("observations", []) if o.get("value") not in (None, "", ".")]
+    txt = http_get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": sid, "cosd": start}, timeout=12, tries=1)
+    return [(r[0], float(r[1])) for r in csv.reader(io.StringIO(txt)) if len(r) == 2 and r[1] not in ("", ".") and r[0][:2] == "20"]
+
+
 def fred() -> dict:
     start = (datetime.now(timezone.utc) - timedelta(days=400)).strftime("%Y-%m-%d")
-    res = {}
+    res, errs = {}, []
+    with ThreadPoolExecutor(max_workers=4) as ex:  # parallel, damit eine langsame Reihe nicht alles aufhält
+        futs = {key: ex.submit(_fred_series, sid, start) for key, (sid, _, _) in FRED.items()}
     for key, (sid, name, unit) in FRED.items():
         try:
-            txt = http_get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": sid, "cosd": start}, timeout=25)
-        except RuntimeError:
+            rows = futs[key].result()
+        except Exception as e:
+            errs.append(f"{sid}: {str(e)[:60]}")
             continue
-        rows = [(r[0], float(r[1])) for r in csv.reader(io.StringIO(txt)) if len(r) == 2 and r[1] not in ("", ".") and r[0][:2] == "20"]
         if len(rows) < 5:
             continue
         d = pd.Series({pd.Timestamp(a): b for a, b in rows}).sort_index()
@@ -182,6 +196,8 @@ def fred() -> dict:
         # Netto-Liquidität = Fed-Bilanz − Reverse Repo − Treasury-Konto (in Mrd. $)
         net = res["walcl"]["v"] / 1000 - res["rrp"]["v"] - res["tga"]["v"] / 1000
         res["netliq"] = {"name": "Netto-Liquidität der Fed", "unit": "Mrd. $", "v": round(net, 1)}
+    if not res:
+        raise RuntimeError("FRED nicht erreichbar" + ("" if os.environ.get("FRED_API_KEY") else " (FRED_API_KEY setzen)") + ": " + "; ".join(errs[:2]))
     return res
 
 

@@ -49,6 +49,7 @@ Danach aktualisiert der Server selbst: jede Stunde kurz nach der vollen Stunde (
    LUNARCRUSH_API_KEY=<key>
    SOSO_API_KEY=<key>
    ANTHROPIC_API_KEY=<key>        # optional: KI-Einschätzung und Rückfragen
+   FRED_API_KEY=<key>             # kostenlos auf fredaccount.stlouisfed.org; nötig, weil FRED Server-Anfragen ohne Key oft blockt
    ```
 5. **Settings → Networking → Generate Domain**: das ist der Link (z. B. `regiem-terminal.up.railway.app`). Der Browser fragt einmal nach Benutzer und Passwort.
 

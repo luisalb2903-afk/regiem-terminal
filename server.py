@@ -48,8 +48,23 @@ def has(key: str) -> bool:
     return bool(os.environ.get(key))
 
 
-def run_py(args: list[str], timeout: int = 5400) -> None:
-    r = subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+def step_timeout(args: list[str]) -> int:
+    """Obergrenze je Schritt: eine hängende Quelle darf den Rest nicht blockieren."""
+    mod = args[1]
+    if mod == "collector.fetch_all":
+        return 5400 if "--only-funding" in args else 3600 if "--full" in args else 1500
+    if mod == "collector.coinalyze":
+        return 3600
+    if mod.startswith("models."):
+        return 2400
+    return 600
+
+
+def run_py(args: list[str], timeout: int | None = None) -> None:
+    try:
+        r = subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True, timeout=timeout or step_timeout(args))
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{' '.join(args)}: Zeitlimit überschritten")
     if r.returncode != 0:
         raise RuntimeError(f"{' '.join(args)}: {(r.stderr or r.stdout)[-1200:]}")
 
@@ -75,7 +90,7 @@ def run_job(name: str, steps: list[list[str]]) -> None:
     info.update(running=False, duration_s=round(time.time() - t0), last_run=now_iso(), errors=errs)
     if not errs:
         info["last_ok"] = info["last_run"]
-    if name in ("stündlich", "Erststart"):
+    if name in ("stündlich", "Erststart", "Quellen"):
         STATUS.update(running=False, duration_s=info["duration_s"])
         if errs:
             STATUS["last_error"] = f"{now_iso()}: " + " | ".join(errs)[-1500:]
@@ -112,8 +127,11 @@ def derivatives(full: bool = False) -> None:
 
 
 def bootstrap() -> None:
-    """Erster Start mit leerem Volume: erst Kerzen und Quellen (wenige Minuten), dann Derivate und Funding-Historie."""
-    run_job("Erststart", sources(full=True) + models())
+    """Erster Start mit leerem Volume: erst Kerzen und Modelle (Seite steht nach wenigen Minuten), dann die übrigen Quellen,
+    danach Derivate aller Börsen und Funding-Historie."""
+    first = sources(full=True)
+    run_job("Erststart", first[:2] + [["-m", "models.build"], ["-m", "models.home"]])
+    run_job("Quellen", first[2:] + models())
     derivatives(full=True)
     run_job("Funding-Historie", [["-m", "collector.fetch_all", "--only-funding"], ["-m", "models.build"]])
 
