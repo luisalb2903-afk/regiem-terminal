@@ -8,9 +8,9 @@ const COL = { bull: '#3fcf8e', neut: '#d6a64a', bear: '#ef5f57', ink: '#eceef2',
 const BAND = { 1: 'rgba(63,207,142,.15)', 0: 'rgba(214,166,74,.16)', '-1': 'rgba(239,95,87,.14)' };
 const REG = { 1: { c: COL.bull, t: 'Bullish', cls: 'b' }, 0: { c: COL.neut, t: 'Neutral', cls: 'n' }, '-1': { c: COL.bear, t: 'Bearish', cls: 'r' } };
 const MODELS = [
-  { k: 'sent', n: 'Sentiment', s: 'Sent', inv: false, d: 'Crypto Fear & Greed Index, marktweit und täglich. Über der Schwelle herrscht Gier (Risk-on), darunter Angst.' },
+  { k: 'sent', n: 'Sentiment', s: 'Sent', inv: false, d: 'Social-Aufmerksamkeit je Coin (LunarCrush): Interaktionen der letzten 7 Tage gegen den 90-Tage-Schnitt. Über der Schwelle wächst das Interesse. Ohne Social-Daten gilt der marktweite Fear & Greed Index.' },
   { k: 'mom', n: 'Momentum', s: 'Mom', inv: false, d: 'Trendstärke über mehrere Zeiträume (1D: 7/30/90/180 Tage, 4H: 1/3/7/30 Tage), bereinigt um die Volatilität des Coins.' },
-  { k: 'crash', n: 'Crash', s: 'Crash', inv: true, d: 'Einbruchsrisiko aus einem Logit-Modell über alle Coins, monatlich neu geschätzt. 50 = normales Risiko, darüber erhöht. Hier gilt umgekehrt: unter der Schwelle zählt bullish.' },
+  { k: 'crash', n: 'Crash', s: 'Crash', inv: true, d: 'Einbruchsrisiko aus einem Logit-Modell über alle Coins, monatlich neu geschätzt. Als Einbruch zählt ein Rückgang von mehr als 1,25 Standardabweichungen des Coins über den Horizont, die Schwelle passt sich also der Schwankung an. 50 = normales Risiko, darüber erhöht. Hier gilt umgekehrt: unter der Schwelle zählt bullish. Die Vorhersagekraft ist begrenzt, eher ein Risikohinweis.' },
   { k: 'hmm', n: 'HMM', s: 'HMM', inv: false, d: 'Hidden-Markov-Modell mit zwei Regimen auf kurzem und mittlerem Trend. Der Wert ist die Wahrscheinlichkeit, im Aufwärtsregime zu sein.' },
   { k: 'atr', n: 'ATR Flux', s: 'ATR', inv: false, d: 'Anteil der Aufwärtsbewegung an der gesamten Richtungsbewegung (Wilder-DMI, über die ATR normiert).' },
   { k: 'msar', n: 'MS-AR', s: 'MS-AR', inv: false, d: 'Markov-Switching-AR(1) nach Hamilton auf rollierenden Renditen. Der Wert ist die Wahrscheinlichkeit für das Expansions- statt des Stressregimes.' },

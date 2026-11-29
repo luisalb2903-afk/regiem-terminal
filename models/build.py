@@ -59,6 +59,46 @@ def fng_for_bars(t_open: np.ndarray, fng: pd.Series) -> np.ndarray:
     return s.ffill(limit=3).to_numpy(dtype=float)
 
 
+_SOCIAL: dict[str, pd.Series | None] = {}
+
+
+def social_daily(coin: str, c_daily: pd.Series | None = None) -> pd.Series | None:
+    """Tägliche Social-Aufmerksamkeit (0–100) aus der LunarCrush-Historie; None bei fehlenden Daten oder Symbol-Verwechslung."""
+    if coin in _SOCIAL:
+        return _SOCIAL[coin]
+    p = RAW / "lunarcrush" / "ts" / f"{coin}.json"
+    res = None
+    try:
+        d = pd.DataFrame(json.loads(p.read_text())) if p.exists() else None
+    except (OSError, json.JSONDecodeError):
+        d = None
+    if d is not None and len(d) > 120 and "inter" in d:
+        d = d.drop_duplicates("t").sort_values("t")
+        d["t"] = d["t"].astype("int64") * 1000
+        ok = True
+        if c_daily is not None and "close" in d:
+            fac = 1000 if coin.startswith("k") and coin[1:].isupper() else 1
+            ratio = (d.set_index("t")["close"].astype(float) * fac / c_daily).dropna()
+            ok = len(ratio) > 60 and abs(ratio.tail(200).median() - 1) < 0.1 and (abs(ratio - 1) < 0.25).mean() > 0.8
+        if ok:
+            res = pd.Series(E.social_trend(d["inter"].astype(float).to_numpy()), index=d["t"].to_numpy())
+    _SOCIAL[coin] = res
+    return res
+
+
+def sentiment_for(coin: str, tf: str, t_open: np.ndarray, fng_b: np.ndarray, c_daily: pd.Series | None) -> np.ndarray:
+    """Social-Aufmerksamkeit je Coin; ohne Social-Daten der marktweite Fear & Greed Index.
+    1D: Wert des Tages (bekannt am Kerzenschluss). 4H: Wert des Vortags (der laufende Tag ist noch nicht abgeschlossen)."""
+    sd = social_daily(coin, c_daily)
+    if sd is None:
+        return fng_b
+    day = (t_open // 86_400_000) * 86_400_000
+    if tf != "1d":
+        day = day - 86_400_000
+    v = pd.Series(day).map(sd).ffill(limit=2 if tf == "1d" else 12).to_numpy(dtype=float)
+    return np.where(np.isnan(v), fng_b, v)
+
+
 def derivs_for(coin: str, tf: str, t_open: np.ndarray) -> dict:
     """Aggregierte Derivate (alle Börsen) passend zu den Kerzen; leer, wenn keine Coinalyze-Daten."""
     p = RAW / "coinalyze" / "agg" / f"{coin}_{tf}.json"
@@ -98,10 +138,13 @@ def main() -> None:
     summary = {"generated": now_ms, "ctx_ts": ctx["ts"], "fng": fng_rows[-1], "coins": [], "crash_coef": {}}
     per = {tf: {} for tf in BAR_MS}
 
+    daily_close = {}
     for tf, cfg in E.TF.items():
         crash_frames = {}
         for coin in coins:
             df = load_candles(coin, tf, now_ms)
+            if tf == "1d":
+                daily_close[coin] = pd.Series(df["c"].to_numpy(), index=df["t"].to_numpy())
             if len(df) < 40:
                 continue
             c, h, l = df["c"].to_numpy(), df["h"].to_numpy(), df["l"].to_numpy()
@@ -110,7 +153,7 @@ def main() -> None:
             fng_b = fng_for_bars(t, fng)
             fund = funding_per_bar(coin, t, tf)
             res = {
-                "sent": fng_b,
+                "sent": sentiment_for(coin, tf, t, fng_b, daily_close.get(coin)),
                 "mom": mom,
                 "hmm": E.hmm_bull_prob(c, cfg),
                 "atr": E.atr_flux(h, l),

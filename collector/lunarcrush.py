@@ -40,6 +40,39 @@ def lc_symbol(coin: str) -> str:
     return coin[1:] if coin.startswith("k") and coin[1:].isupper() else coin
 
 
+def history(s: requests.Session, coins: list[str]) -> int:
+    """Tägliche Social-Historie je Coin (Stimmung, Galaxy Score, Interaktionen) für das Sentiment-Modell.
+    Erstmals komplett (seit 2020), danach einmal am Tag die letzte Woche."""
+    d = RAW / "lunarcrush" / "ts"
+    d.mkdir(parents=True, exist_ok=True)
+    today = int(time.time() // 86400 * 86400)
+    n = 0
+    for c in coins:
+        p = d / f"{c}.json"
+        old = json.loads(p.read_text()) if p.exists() else []
+        if old and old[-1]["t"] >= today - 86400:
+            continue  # gestriger Tag ist schon da
+        try:
+            r = s.get(f"{BASE}/coins/{lc_symbol(c)}/time-series/v2", params={"bucket": "day", "interval": "1w" if old else "all"}, timeout=60)
+            rows = r.json().get("data") or [] if r.status_code == 200 else []
+        except (requests.RequestException, ValueError):
+            continue
+        new = {int(x["time"]) // 86400 * 86400: {"t": int(x["time"]) // 86400 * 86400, "sent": x.get("sentiment"), "gs": x.get("galaxy_score"),
+                                                "inter": x.get("interactions"), "posts": x.get("posts_active"), "dom": x.get("social_dominance"),
+                                                "close": x.get("close")}
+               for x in rows if x.get("time")}
+        if not new:
+            continue
+        m = {r["t"]: r for r in old}
+        m.update(new)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps([m[k] for k in sorted(m)], separators=(",", ":")))
+        tmp.replace(p)
+        n += 1
+        time.sleep(0.2)
+    return n
+
+
 def main() -> None:
     key = os.environ.get("LUNARCRUSH_API_KEY")
     if not key:
@@ -108,7 +141,8 @@ def main() -> None:
                 kept.append(x)
         posts = kept
         (OUT / "social.json").write_text(json.dumps({"ts": int(time.time()), "coins": social, "posts": posts[:30]}, ensure_ascii=False, separators=(",", ":")))
-        mark("lunarcrush", True, f"{len(social)} Coins, {len(posts)} Posts, {time.time() - t0:.0f}s")
+        nh = history(s, coins)
+        mark("lunarcrush", True, f"{len(social)} Coins, {len(posts)} Posts, Historie {nh} aktualisiert, {time.time() - t0:.0f}s")
         print("LunarCrush:", len(social), "Coins,", len(posts), "Posts")
     except Exception as e:
         mark("lunarcrush", False, str(e)[:200])

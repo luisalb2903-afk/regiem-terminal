@@ -17,9 +17,9 @@ from sklearn.preprocessing import StandardScaler
 SQ2PI = 2.5066282746310002
 
 TF = {
-    "1d": dict(bpd=1, mom_days=(7, 30, 90, 180), msar_h_days=7, crash_days=14, crash_floor=0.15,
+    "1d": dict(bpd=1, mom_days=(7, 30, 90, 180), msar_h_days=7, crash_days=14, crash_floor=0.15, crash_floor_rel=0.04,
                fund_span_days=7, min_train_days=365, refit_days=30, hmm_days=(7, 30), crash_start_days=730),
-    "4h": dict(bpd=6, mom_days=(1, 3, 7, 30), msar_h_days=1, crash_days=3, crash_floor=0.08,
+    "4h": dict(bpd=6, mom_days=(1, 3, 7, 30), msar_h_days=1, crash_days=3, crash_floor=0.08, crash_floor_rel=0.02,
                fund_span_days=3, min_train_days=180, refit_days=30, hmm_days=(1, 7), crash_start_days=365),
 }
 HL_BASE_FUNDING = 0.0000125  # Zinskomponente pro Stunde (0,01 % je 8 h)
@@ -65,16 +65,33 @@ def atr_flux(h: np.ndarray, l: np.ndarray, n: int = 14) -> np.ndarray:
     return s
 
 
+def social_trend(inter: np.ndarray) -> np.ndarray:
+    """Social-Aufmerksamkeit je Coin: Interaktionen (log) als 7-Tage-Schnitt gegen den 90-Tage-Schnitt, als z-Wert.
+    Steigende Aufmerksamkeit über dem Normalniveau -> bullish (walk-forward 2020–2026 in 6 von 7 Jahren positiv)."""
+    it = pd.Series(np.log(np.clip(inter, 1, None)))
+    mu = it.rolling(90, min_periods=60).mean()
+    sd = it.rolling(90, min_periods=60).std()
+    z = (it.ewm(span=7, min_periods=5).mean() - mu) / sd
+    return 100 * ndtr(z.to_numpy())
+
+
 def positioning(fund_bar: np.ndarray, cfg: dict) -> np.ndarray:
     """Funding-basierte Positionierung (kontra): überfüllte Longs -> niedriger Score."""
     bpd = cfg["bpd"]
     f = pd.Series(fund_bar)
+    if cfg.get("winsor", True):
+        # Ausreißer (einzelne Extrem-Funding-Tage, z. B. Short-Squeeze) auf Median ± 5 MAD der letzten 30 Tage begrenzen
+        med = f.rolling(30 * bpd, min_periods=10 * bpd).median()
+        mad = (f - med).abs().rolling(30 * bpd, min_periods=10 * bpd).median()
+        f = f.clip(lower=med - 5 * mad, upper=med + 5 * mad).where(med.notna(), f)
     sm = f.ewm(span=cfg["fund_span_days"] * bpd, min_periods=max(2, bpd)).mean()
     mu = sm.rolling(90 * bpd, min_periods=20 * bpd).mean()
     sd = sm.rolling(90 * bpd, min_periods=20 * bpd).std()
     z = ((sm - mu) / sd).to_numpy()
     excess_ann = ((sm.to_numpy() / (24 / bpd)) - HL_BASE_FUNDING) * 24 * 365  # pro Stunde -> p.a.
     x = 0.6 * z + 0.4 * (excess_ann / 0.25)
+    if cfg.get("winsor", True):
+        x = np.clip(x, -3, 3)
     s = 100 * (1 - ndtr(x))
     s[np.isnan(fund_bar)] = np.nan
     return s
@@ -357,7 +374,10 @@ def crash_features(df: pd.DataFrame, cfg: dict, momz: np.ndarray, fng: np.ndarra
     sma = cs.rolling(200 * bpd, min_periods=60 * bpd).mean()
     H = cfg["crash_days"] * bpd
     fwd_min = cs[::-1].rolling(H, min_periods=H).min()[::-1].shift(-1)
-    thr = np.maximum(cfg["crash_floor"], 1.25 * sd_l.to_numpy() * np.sqrt(H))
+    # Crash = Einbruch um mehr als 1,25 Standardabweichungen über den Horizont; die feste Untergrenze nur noch klein,
+    # damit ruhige Werte wie PAXG (Gold) nicht an einer für sie unerreichbaren 15-%-Schwelle gemessen werden
+    floor = cfg.get("crash_floor_rel", 0.04) if cfg.get("crash_rel", True) else cfg["crash_floor"]
+    thr = np.maximum(floor, 1.25 * sd_l.to_numpy() * np.sqrt(H))
     label = ((fwd_min / cs - 1).to_numpy() <= -thr).astype(float)
     label[np.isnan(fwd_min.to_numpy()) | np.isnan(thr)] = np.nan
     out = pd.DataFrame({
