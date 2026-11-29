@@ -59,14 +59,23 @@ def main() -> None:
         S.fear_greed()
         bsyms = None
         (S.RAW / "candles").mkdir(exist_ok=True)
+        marker = S.RAW / "candles" / "_binance4h.json"
+        done4h = set(json.loads(marker.read_text())) if marker.exists() else set()
         for coin in coins:
             t0 = time.time()
             f1, f4 = S.RAW / "candles" / f"{coin}_1d.json", S.RAW / "candles" / f"{coin}_4h.json"
             if f1.exists() and f4.exists() and not a.full:
                 # inkrementell: nur die letzten Tage holen und zusammenführen
                 d1 = merge(json.loads(f1.read_text()), S.hl_candles(coin, "1d", 10))
-                h4 = merge(json.loads(f4.read_text()), S.hl_candles(coin, "4h", 4))[-6000:]
+                h4 = merge(json.loads(f4.read_text()), S.hl_candles(coin, "4h", 4))
                 bn = []
+                if coin not in done4h:  # einmalig: 4H-Historie von Binance davorsetzen (mehr Trainingsdaten für HMM, MS-AR, Crash)
+                    sym, fac = S.binance_symbol_for(coin)
+                    if bsyms is None:
+                        bsyms = S.binance_symbols()
+                    if sym in bsyms and not any(k.get("src") == "binance" for k in h4[:1]):
+                        h4 = splice(h4, S.binance_klines(sym, "4h", 1_514_764_800_000), fac)
+                    done4h.add(coin)
             else:
                 d1 = S.hl_candles(coin, "1d", 4000)
                 h4 = S.hl_candles(coin, "4h", 830)
@@ -75,9 +84,13 @@ def main() -> None:
                     bsyms = S.binance_symbols()
                 bn = S.binance_daily(sym) if sym in bsyms else []
                 d1 = splice(d1, bn, fac)
+                if sym in bsyms:
+                    h4 = splice(h4, S.binance_klines(sym, "4h", 1_514_764_800_000), fac)
+                done4h.add(coin)
             f1.write_text(json.dumps(d1))
             f4.write_text(json.dumps(h4))
             print(f"{coin:9s} 1D {len(d1):5d} (Binance {len(bn):5d})  4H {len(h4):5d}  {time.time()-t0:4.1f}s", flush=True)
+        marker.write_text(json.dumps(sorted(done4h)))
 
     if not a.skip_funding:
         for i, coin in enumerate(coins):

@@ -108,6 +108,7 @@
         </div>
         <div class="panel today">
           <div class="ph"><h2>Aktuell</h2><span class="muted" id="todayWhen"></span></div>
+          <label class="cmsel">Konsens <select id="cmSel"><option value="avg">Durchschnitt (getestet)</option><option value="vote">Mehrheit (klassisch)</option></select></label>
           <div class="verdict" id="verdict"></div>
           <div class="vsub" id="vsub"></div>
           <div class="mlist" id="mlist" role="list"></div>
@@ -162,7 +163,19 @@
     <section class="view" id="v-info">
       <div class="panel prose">
         <div class="ph"><h2>So arbeitet das Terminal</h2></div>
-        <p>Sieben Modelle bewerten jede Kerze mit einem Wert von 0 bis 100. Liegt ein Modell über seiner Schwelle, stimmt es bullish (beim Crash-Modell umgekehrt). Aus den Stimmen entsteht der Konsens: mindestens zwei Drittel bullish ergibt <b class="tb">Bullish</b>, höchstens ein Drittel ergibt <b class="tr">Bearish</b>, dazwischen <b class="tn">Neutral</b>.</p>
+        <p>Sieben Modelle bewerten jede Kerze mit einem Wert von 0 bis 100. Der Konsens ist ihr Durchschnitt (Crash umgekehrt gezählt), ebenfalls 0 bis 100. Auf Tagesbasis gilt über 55 <b class="tb">Bullish</b>, unter 45 <b class="tr">Bearish</b>, dazwischen <b class="tn">Neutral</b>. Auf 4H wechselt der Konsens erst ab 65 auf Bullish und bleibt es, bis er unter 55 fällt (Bearish spiegelbildlich ab 35 bis über 45). So springt er nicht bei jeder Kerze hin und her. Die frühere Mehrheitsabstimmung lässt sich im Terminal unter „Aktuell“ wieder einschalten.</p>
+        <h3>Wie gut der Konsens im Test war</h3>
+        <p>Ausgewählt nur mit Daten bis Ende 2023, danach einmal an den gesperrten Jahren 2024 bis November 2026 geprüft. Long und Short über alle 40 Coins, gleich gewichtet, 0,065 % Gebühren je Seite, ohne Funding.</p>
+        <div class="scroll"><table class="srcs ktest">
+          <thead><tr><th>2024–2026</th><th>1D bisher</th><th>1D neu</th><th>4H bisher</th><th>4H neu</th></tr></thead>
+          <tbody>
+            <tr><td>Rendite p. a.</td><td>+4,5 %</td><td class="up">+17,3 %</td><td class="dn">−8,5 %</td><td class="up">+15,4 %</td></tr>
+            <tr><td>Sharpe</td><td>0,11</td><td>0,40</td><td>−0,17</td><td>0,36</td></tr>
+            <tr><td>Größter Rückgang</td><td>−57 %</td><td>−41 %</td><td>−54 %</td><td>−40 %</td></tr>
+            <tr><td>Wechsel je Coin und Jahr</td><td>56</td><td>38</td><td>314</td><td>76</td></tr>
+            <tr><td>Jahre im Plus</td><td>2 von 3</td><td>3 von 3</td><td>2 von 3</td><td>3 von 3</td></tr>
+          </tbody></table></div>
+        <p class="note">Ehrlich eingeordnet: Die Trefferquote liegt bei allen Varianten nur knapp über 50 %. Der Vorteil kommt daher, dass die Gewinne größer sind als die Verluste. In den Testjahren waren bearishe Signale deutlich verlässlicher als bullishe (1D: 55 % gegenüber 47 % Treffer nach 7 Tagen). Vor 2024 lagen die Ergebnisse höher als in den Testjahren. Getestet wurden nur Coins, die es heute noch gibt, deshalb sind die Zahlen eher zu optimistisch. Kein Trading-Signal und keine Anlageberatung.</p>
         <p>Alle Werte sind walk-forward gerechnet: Jede Kerze sieht nur Daten bis zu ihrem eigenen Schluss. HMM, MS-AR und Crash werden monatlich nur mit vergangenen Daten neu geschätzt. Laufende Kerzen fließen erst nach ihrem Schluss ein.</p>
         <div id="infoModels"></div>
         <h3>Status der Datenquellen</h3>

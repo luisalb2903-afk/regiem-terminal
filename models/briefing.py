@@ -33,6 +33,12 @@ SCHEMA = ('{"stimmung":"bullish|bearish|neutral|gemischt","titel":"eine Zeile","
           '"szenarien":{"hoch":"1-2 Sätze","runter":"1-2 Sätze"},"hinweis":"Kein Trading-Signal und keine Anlageberatung."}')
 
 
+def _kreg(inf: dict) -> str:
+    """Konsens wie im Terminal (Durchschnitt aller Modelle, siehe models/consensus.py)."""
+    r = inf.get("reg")
+    return "–" if r is None else {1: "Bullish", 0: "Neutral", -1: "Bearish"}[r]
+
+
 def _reg(m: dict, thr: int = 50) -> tuple[str, int, int]:
     k = n = 0
     for key, v in m.items():
@@ -56,20 +62,22 @@ def build_context() -> str:
     n = json.loads((OUT / "news.json").read_text()) if (OUT / "news.json").exists() else {"groups": {}}
     L = [f"Zeitpunkt: {datetime.now(TZ):%d.%m.%Y %H:%M} (Europe/Berlin). Daten-Stand: {_fmt_ts(s['generated'] / 1000)}."]
     for tf in ("1d", "4h"):
-        regs = [_reg(e[tf]["m"])[0] for e in s["coins"] if tf in e]
+        regs = [_kreg(e[tf]) for e in s["coins"] if tf in e]
         L.append(f"Marktbreite {tf.upper()}: {regs.count('Bullish')} bullish / {regs.count('Neutral')} neutral / {regs.count('Bearish')} bearish.")
     st = h.get("stats")
     if st:
         L.append(f"Fear & Greed {st['fng']} ({st['fng_label']}); Coins im Plus 24h: {st['up']} von {st['n']}; "
                  f"OI gesamt {st['oi']/1e9:.2f} Mrd. $; Volumen 24h {st['vol']/1e9:.2f} Mrd. $; OI-gewichtetes Funding {st['fund_w']*24*365*100:.1f} % p. a.")
-    L.append("Modelle 0-100, über 50 bullish (Crash umgekehrt): " + ", ".join(nm for _, nm in MODELS))
+    L.append("Modelle 0-100, über 50 bullish (Crash umgekehrt): " + ", ".join(nm for _, nm in MODELS)
+             + ". Konsens-Score = Durchschnitt aller Modelle (0–100); 1D bullish über 55, bearish unter 45; "
+             "4H bullish ab 65 (bis unter 55), bearish ab 35 (bis über 45). Trefferquoten liegen typisch bei 50–55 %, "
+             "der Vorteil kommt aus größeren Gewinnen als Verlusten; in 2024–2026 waren bearishe Signale deutlich verlässlicher als bullishe.")
     for e in s["coins"]:
         chg = (e["px"] / e["prev"] - 1) * 100 if e.get("px") and e.get("prev") else 0
         parts = []
         for tf in ("1d", "4h"):
             if tf in e:
-                r, k, nn = _reg(e[tf]["m"])
-                parts.append(f"{tf.upper()} {r} {k}/{nn}")
+                parts.append(f"{tf.upper()} {_kreg(e[tf])} (Score {e[tf].get('kons')})")
         line = f"- {e['coin']}: {e['px']} $, 24h {chg:+.1f} %, {', '.join(parts)}, Funding {(e.get('fund') or 0)*24*365*100:+.1f} % p. a."
         if e["coin"] in ("BTC", "ETH") and "1d" in e:
             line += " | 1D-Modelle: " + ", ".join(f"{nm} {e['1d']['m'].get(k)}" for k, nm in MODELS)

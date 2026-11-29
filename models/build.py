@@ -13,6 +13,7 @@ import pandas as pd
 
 from collector import sources as S
 from config import OUT, RAW
+from . import consensus as K
 from . import engine as E
 BAR_MS = {"1d": 86_400_000, "4h": 14_400_000}
 MODELS = ["sent", "mom", "crash", "hmm", "atr", "msar", "pos"]
@@ -136,15 +137,29 @@ def main() -> None:
     fng = pd.Series({(r["t"] // 86_400_000) * 86_400_000: r["v"] for r in fng_rows})
 
     summary = {"generated": now_ms, "ctx_ts": ctx["ts"], "fng": fng_rows[-1], "coins": [], "crash_coef": {}}
-    per = {tf: {} for tf in BAR_MS}
+    per, summary["crash_coef"] = compute_models(coins, fng, now_ms, t_start)
+    write_outputs(coins, per, summary, ctx_by, t_start)
 
+
+def compute_models(coins: list[str], fng: pd.Series, now_ms: int, t_start: float | None = None,
+                   tfs: tuple[str, ...] = ("1d", "4h"), verbose: bool = True) -> tuple[dict, dict]:
+    """Alle Modelle für alle Coins; dieselbe Funktion nutzt die Forschung (research/), damit live und Test identisch rechnen."""
+    t_start = t_start or time.time()
+    per = {tf: {} for tf in BAR_MS}
+    coefs = {}
     daily_close = {}
+    for coin in coins:  # Tagesschlüsse für die Symbol-Prüfung der Social-Daten (auch wenn nur 4H gerechnet wird)
+        try:
+            d1 = load_candles(coin, "1d", now_ms)
+            daily_close[coin] = pd.Series(d1["c"].to_numpy(), index=d1["t"].to_numpy())
+        except (OSError, KeyError, ValueError):
+            pass
     for tf, cfg in E.TF.items():
+        if tf not in tfs:
+            continue
         crash_frames = {}
         for coin in coins:
             df = load_candles(coin, tf, now_ms)
-            if tf == "1d":
-                daily_close[coin] = pd.Series(df["c"].to_numpy(), index=df["t"].to_numpy())
             if len(df) < 40:
                 continue
             c, h, l = df["c"].to_numpy(), df["h"].to_numpy(), df["l"].to_numpy()
@@ -162,13 +177,17 @@ def main() -> None:
             }
             per[tf][coin] = {"df": df, "res": res, "fund": fund, "dv": derivs_for(coin, tf, t)}
             crash_frames[coin] = E.crash_features(df, cfg, momz, fng_b)
-            print(f"{tf} {coin:9s} {len(df):5d} Kerzen  {time.time()-t_start:6.1f}s", flush=True)
+            if verbose:
+                print(f"{tf} {coin:9s} {len(df):5d} Kerzen  {time.time()-t_start:6.1f}s", flush=True)
         cr = E.crash_walk_forward(crash_frames, cfg)
-        summary["crash_coef"][tf] = cr.pop("_coef")
+        coefs[tf] = cr.pop("_coef")
         for coin, v in cr.items():
             per[tf][coin]["res"]["crash"] = v["score"]
             per[tf][coin]["crash"] = v
+    return per, coefs
 
+
+def write_outputs(coins: list[str], per: dict, summary: dict, ctx_by: dict, t_start: float) -> None:
     for coin in coins:
         cx = ctx_by.get(coin, {})
         entry = {"coin": coin, "px": cx.get("markPx"), "prev": cx.get("prevDayPx"), "oi": cx.get("oiUsd"),
@@ -181,14 +200,20 @@ def main() -> None:
             df, res, fund, dv = d["df"], d["res"], d["fund"], d.get("dv") or {}
             cr = d.get("crash", {})
             fin = fund[np.isfinite(fund)]
+            ks = K.score({k: res[k] for k in MODELS if k in res})
+            kr = K.regime(ks, tf)
+            # 4H: Modelle laufen über die ganze (verlängerte) Historie, ausgeliefert werden die letzten 6000 Kerzen (~2,7 Jahre)
+            keep = slice(-6000, None) if tf == "4h" else slice(None)
             payload = {
                 "coin": coin, "tf": tf,
-                "t": (df["t"] // 1000).astype(int).tolist(),
-                "c": [sig6(v) for v in df["c"]],
-                "f": [None if not np.isfinite(v) else int(round(v * 1e7)) for v in fund],
+                "t": (df["t"] // 1000).astype(int).tolist()[keep],
+                "c": [sig6(v) for v in df["c"]][keep],
+                "f": [None if not np.isfinite(v) else int(round(v * 1e7)) for v in fund][keep],
                 "fmean": float(fin.mean() / (BAR_MS[tf] // 3_600_000)) if len(fin) else E.HL_BASE_FUNDING,
-                "m": {k: ints(res[k]) for k in MODELS if k in res},
-                "dv": {k: [None if not np.isfinite(v) else (round(v, 3) if k == "lsr" else int(round(v))) for v in arr] for k, arr in dv.items()},
+                "m": {k: ints(res[k])[keep] for k in MODELS if k in res},
+                "k": ints(ks)[keep],
+                "r": ints(kr)[keep],
+                "dv": {k: [None if not np.isfinite(v) else (round(v, 3) if k == "lsr" else int(round(v))) for v in arr][keep] for k, arr in dv.items()},
                 "src_binance_until": int(df.loc[df.get("src") == "binance", "t"].max() // 1000) if "src" in df and (df.get("src") == "binance").any() else None,
             }
             last = {}
@@ -198,6 +223,8 @@ def main() -> None:
                     last[k] = int(round(arr[-1]))
             p_last = cr.get("p", np.array([np.nan]))[-1] if cr else np.nan
             info = {"t": int(df["t"].iloc[-1] // 1000), "c": sig6(df["c"].iloc[-1]), "m": last, "n": len(df),
+                    "kons": None if not np.isfinite(ks[-1]) else round(float(ks[-1]), 1),
+                    "reg": None if not np.isfinite(kr[-1]) else int(kr[-1]),
                     "crash_p": None if not np.isfinite(p_last) else round(float(p_last), 4),
                     "crash_base": None if not cr or not np.isfinite(cr["base"][-1]) else round(float(cr["base"][-1]), 4),
                     "crash_thr": None if not cr or not np.isfinite(cr["thr"][-1]) else round(float(cr["thr"][-1]), 4)}

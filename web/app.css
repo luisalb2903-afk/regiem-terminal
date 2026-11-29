@@ -283,3 +283,9 @@ th:first-child,td:first-child{text-align:left}
 .wliq .lzr .obar i{background:currentColor}
 @media (max-width:980px){.wgrid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.wliq{grid-template-columns:minmax(0,1fr)}.wrow{grid-template-columns:3.6em minmax(0,1fr) auto}}
+
+/* Konsens-Methode */
+.cmsel{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut);margin:-4px 0 8px}
+.cmsel select{background:var(--panel2);color:var(--ink);border:1px solid #2c2f37;border-radius:8px;padding:5px 8px;font:inherit;font-size:13px}
+.ktest td,.ktest th{text-align:right;white-space:nowrap}
+.ktest td:first-child,.ktest th:first-child{text-align:left}

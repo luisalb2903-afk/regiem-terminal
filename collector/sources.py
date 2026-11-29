@@ -146,6 +146,23 @@ def binance_daily(symbol: str) -> list[dict]:
     return out
 
 
+def binance_klines(symbol: str, interval: str, start: int) -> list[dict]:
+    """Spot-Kerzen beliebiger Länge ab start (ms), seitenweise."""
+    out = []
+    while True:
+        r = _session.get(f"{BINANCE}/klines", params={"symbol": symbol, "interval": interval, "startTime": start, "limit": 1000}, timeout=30)
+        r.raise_for_status()
+        ks = r.json()
+        if not ks:
+            break
+        out += [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4]), "v": float(k[5])} for k in ks]
+        if len(ks) < 1000:
+            break
+        start = ks[-1][0] + 1
+        time.sleep(0.15)
+    return out
+
+
 def binance_symbol_for(coin: str) -> tuple[str, float]:
     """HL-Name -> (Binance-Symbol, Preisfaktor). kPEPE = 1000 PEPE."""
     if coin.startswith("k") and coin[1:].isupper():

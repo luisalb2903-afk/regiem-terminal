@@ -21,7 +21,7 @@ const BPD = { '1d': 1, '4h': 6 };
 const HOURS = { '1d': 24, '4h': 4 };
 const VIEWS = ['start', 'terminal', 'scanner', 'backtest', 'info'];
 
-const DEF = { coin: 'BTC', tf: '1d', range: '90', sel: 'sent', thr: {}, on: {}, scanTf: '1d', scanSort: 'oi', bt: { mode: 'lf', range: 'max', cost: 0.065, fund: true } };
+const DEF = { coin: 'BTC', tf: '1d', range: '90', sel: 'sent', thr: {}, on: {}, cm: 'avg', scanTf: '1d', scanSort: 'oi', bt: { mode: 'lf', range: 'max', cost: 0.065, fund: true } };
 MODELS.forEach(m => { DEF.thr[m.k] = 50; DEF.on[m.k] = true; });
 let S = JSON.parse(JSON.stringify(DEF));
 try {
@@ -82,7 +82,38 @@ function getData(coin, tf) {
   return CACHE[key];
 }
 const isBull = (m, v) => m.inv ? v < S.thr[m.k] : v >= S.thr[m.k];
-const sigKey = () => JSON.stringify([S.thr, S.on]);
+const sigKey = () => JSON.stringify([S.thr, S.on, S.cm]);
+// Konsens = Durchschnitt aller Modelle (0–100), getestet walk-forward mit gesperrten Jahren 2024–2026 (siehe Info).
+// 1D: bullish über 55, bearish unter 45. 4H mit Hysterese: bullish ab 65 bis unter 55, bearish ab 35 bis über 45.
+const BANDS = { '1d': [55, 55], '4h': [65, 55] };
+const isDefault = () => S.cm === 'avg' && MODELS.every(m => S.on[m.k] && S.thr[m.k] === 50);
+function scoreFrom(get) {
+  let sum = 0, n = 0, k = 0;
+  for (const m of MODELS) {
+    if (!S.on[m.k]) continue;
+    const v = get(m.k);
+    if (v == null) continue;
+    n++; if (isBull(m, v)) k++;
+    sum += (m.inv ? S.thr[m.k] - v : v - S.thr[m.k]) / 50;
+  }
+  return [n >= 3 ? Math.max(0, Math.min(100, 50 + 50 * sum / n)) : null, k, n];
+}
+function regStep(prev, s, tf) {
+  if (s == null) return null;
+  const [en, ex] = BANDS[tf] || BANDS['1d'];
+  let p = prev || 0;
+  if (p === 1 && s < ex) p = 0; else if (p === -1 && s > 100 - ex) p = 0;
+  if (p === 0) p = s > en ? 1 : s < 100 - en ? -1 : 0;
+  return p;
+}
+// Regime aus den letzten Werten (Start, Scanner, Coin-Liste): mit Standard-Einstellungen exakt der Server-Wert inkl. Hysterese
+function lastReg(inf, tf) {
+  const get = mk => inf.m[mk] == null ? null : inf.m[mk];
+  if (S.cm === 'vote') { const [k, n] = votesFrom(get); return { r: regimeOf(k, n), k, n, s: null }; }
+  const [s, k, n] = scoreFrom(get);
+  if (isDefault() && inf.reg !== undefined) return { r: inf.reg, k, n, s: inf.kons ?? s };
+  return { r: regStep(0, s, tf), k, n, s };
+}
 function regimeOf(k, n) {
   if (n < 3) return null;
   const b = Math.floor(n / 3);
@@ -101,14 +132,26 @@ function votesFrom(get) {
 function regimes(d) {
   const key = sigKey();
   if (d._rk === key) return d._r;
-  const reg = new Array(d.n), kk = new Int8Array(d.n), nn = new Int8Array(d.n);
+  const reg = new Array(d.n), kk = new Int8Array(d.n), nn = new Int8Array(d.n), sc = new Array(d.n);
+  const srv = isDefault() && d.k && d.r && d.k.length === d.n;
+  let prev = 0;
   for (let i = 0; i < d.n; i++) {
-    const [k, n] = votesFrom(mk => d.m[mk] ? d.m[mk][i] : null);
-    kk[i] = k; nn[i] = n; reg[i] = regimeOf(k, n);
+    const get = mk => d.m[mk] ? d.m[mk][i] : null;
+    if (S.cm === 'vote') {
+      const [k, n] = votesFrom(get);
+      kk[i] = k; nn[i] = n; reg[i] = regimeOf(k, n); sc[i] = null;
+    } else {
+      const [s, k, n] = scoreFrom(get);
+      kk[i] = k; nn[i] = n;
+      sc[i] = srv ? d.k[i] : s;
+      reg[i] = srv ? d.r[i] : regStep(prev, s, d.tf);
+      prev = reg[i] ?? 0;
+    }
   }
-  d._rk = key; d._r = { reg, kk, nn };
+  d._rk = key; d._r = { reg, kk, nn, sc };
   return d._r;
 }
+const konsTxt = (R, i) => S.cm === 'vote' || R.sc[i] == null ? `${R.kk[i]}/${R.nn[i]}` : `Score ${Math.round(R.sc[i])}`;
 function rangeIdx(d, rk) {
   const days = RANGES[rk];
   const bars = days === Infinity ? d.n : Math.round(days * BPD[d.tf]);
@@ -290,7 +333,7 @@ function drawMarket(hover) {
 function marketTip(i) {
   const d = D, R = regimes(d), r = R.reg[i];
   let h = `<b>${esc(fBar(d, i, true))}</b><div class="r"><span>${esc(d.coin)}</span><span>$${esc(fPx(d.c[i]))}</span></div>`;
-  h += `<div class="r"><span>Konsens</span><span style="color:${r == null ? COL.mut : REG[r].c}">${r == null ? '–' : REG[r].t} · ${R.kk[i]}/${R.nn[i]}</span></div>`;
+  h += `<div class="r"><span>Konsens</span><span style="color:${r == null ? COL.mut : REG[r].c}">${r == null ? '–' : REG[r].t} · ${konsTxt(R, i)}</span></div>`;
   for (const m of MODELS) {
     const v = d.m[m.k] ? d.m[m.k][i] : null;
     const c = v == null ? COL.faint : isBull(m, v) ? COL.bull : COL.bear;
@@ -376,7 +419,8 @@ function renderToday() {
   const v = $('#verdict');
   v.textContent = r == null ? '–' : REG[r].t;
   v.style.color = r == null ? COL.mut : REG[r].c;
-  $('#vsub').textContent = `${R.kk[i]} von ${R.nn[i]} bullish · ${fBar(d, i, true)}`;
+  $('#vsub').textContent = (S.cm === 'vote' || R.sc[i] == null ? '' : `Konsens-Score ${Math.round(R.sc[i])} · `) + `${R.kk[i]} von ${R.nn[i]} Modellen bullish · ${fBar(d, i, true)}`;
+  $('#cmSel').value = S.cm;
   $('#todayWhen').textContent = d.tf === '1d' ? 'letzte Tageskerze (UTC)' : 'letzte 4H-Kerze';
   $('#mlist').innerHTML = MODELS.map(m => {
     const a = d.m[m.k], val = a ? a[i] : null;
@@ -413,21 +457,21 @@ function renderLive() {
 function renderScanner() {
   const tf = S.scanTf;
   const rows = SUM.coins.filter(e => e[tf]).map(e => {
-    const inf = e[tf], [k, n] = votesFrom(mk => inf.m[mk] == null ? null : inf.m[mk]);
-    return { e, inf, k, n, r: regimeOf(k, n), chg: e.px && e.prev ? e.px / e.prev - 1 : null };
+    const inf = e[tf], x = lastReg(inf, tf);
+    return { e, inf, k: x.k, n: x.n, r: x.r, s: x.s, chg: e.px && e.prev ? e.px / e.prev - 1 : null };
   });
   const so = S.scanSort;
   rows.sort((a, b) => so === 'chg' ? (b.chg ?? -9) - (a.chg ?? -9)
-    : so === 'score' ? ((b.r ?? -2) - (a.r ?? -2)) || (b.k / (b.n || 1) - a.k / (a.n || 1)) || (b.e.oi - a.e.oi)
+    : so === 'score' ? ((b.r ?? -2) - (a.r ?? -2)) || ((b.s ?? b.k / (b.n || 1) * 100) - (a.s ?? a.k / (a.n || 1) * 100)) || (b.e.oi - a.e.oi)
     : (b.e.oi || 0) - (a.e.oi || 0));
   const head = '<thead><tr><th>Coin</th><th>Preis</th><th>24h</th><th>Konsens</th><th>Modelle</th><th>Funding p. a.</th><th>Open Interest</th></tr></thead>';
-  const body = rows.map(({ e, inf, k, n, r, chg }) => {
+  const body = rows.map(({ e, inf, k, n, r, s, chg }) => {
     const dots = MODELS.map(m => {
       const v = inf.m[m.k];
       const c = v == null || !S.on[m.k] ? '#2c2f37' : isBull(m, v) ? COL.bull : COL.bear;
       return `<i style="background:${c}" title="${esc(m.n)}: ${v == null ? '–' : v}"></i>`;
     }).join('');
-    const reg = r == null ? '<span class="muted">–</span>' : `<span class="pill ${REG[r].cls}">${REG[r].t} ${k}/${n}</span>`;
+    const reg = r == null ? '<span class="muted">–</span>' : `<span class="pill ${REG[r].cls}">${REG[r].t} ${s == null ? k + '/' + n : Math.round(s)}</span>`;
     const fa = e.fund != null ? e.fund * 24 * 365 : null;
     return `<tr data-coin="${esc(e.coin)}"><td>${esc(e.coin)}</td><td>$${esc(fPx(e.px))}</td><td class="${chg >= 0 ? 'up' : 'dn'}">${fPct(chg, 1)}</td>`
       + `<td>${reg}</td><td><span class="dots">${dots}</span></td><td>${fPct(fa, 1)}</td><td>${fUsd(e.oi)}</td></tr>`;
@@ -557,7 +601,7 @@ function renderCoinList(q) {
   $('#coinList').innerHTML = list.map(e => {
     const inf = e[S.tf] || e['1d'];
     let pill = '';
-    if (inf) { const [k, n] = votesFrom(mk => inf.m[mk] == null ? null : inf.m[mk]); const r = regimeOf(k, n); if (r != null) pill = `<span class="pill ${REG[r].cls}">${REG[r].t}</span>`; }
+    if (inf) { const r = lastReg(inf, e[S.tf] ? S.tf : '1d').r; if (r != null) pill = `<span class="pill ${REG[r].cls}">${REG[r].t}</span>`; }
     return `<button type="button" class="citem" data-coin="${esc(e.coin)}"><b>${esc(e.coin)}</b><span>$${esc(fPx(e.px))}</span>${pill || '<span></span>'}</button>`;
   }).join('') || '<p class="note" style="padding:10px">Kein Coin gefunden.</p>';
 }
@@ -574,9 +618,7 @@ function loadHome() {
 }
 function regFor(e, tf) {
   const inf = e && e[tf];
-  if (!inf) return null;
-  const [k, n] = votesFrom(mk => inf.m[mk] == null ? null : inf.m[mk]);
-  return { r: regimeOf(k, n), k, n };
+  return inf ? lastReg(inf, tf) : null;
 }
 function ago(ts) {
   const m = Math.round((Date.now() / 1000 - ts) / 60);
@@ -621,7 +663,7 @@ function renderStart() {
   const maxOi = Math.max(...coins.map(e => e.oi || 0), 1);
   $('#mosaic').innerHTML = coins.map(e => {
     const x = regFor(e, '1d'), chg = e.px && e.prev ? e.px / e.prev - 1 : null;
-    const st = x && x.n ? Math.abs(x.k / x.n - 0.5) * 2 : 0;
+    const st = x && x.s != null ? Math.min(1, Math.abs(x.s - 50) / 35) : x && x.n ? Math.abs(x.k / x.n - 0.5) * 2 : 0;
     const a = (0.24 + 0.5 * st).toFixed(2);
     const bg = !x || x.r == null ? 'rgba(120,124,134,.25)' : x.r === 1 ? `rgba(63,207,142,${a})` : x.r === -1 ? `rgba(239,95,87,${a})` : `rgba(214,166,74,${a})`;
     const w = (Math.sqrt((e.oi || 0) / maxOi) * 10 + 0.4).toFixed(2);
@@ -701,17 +743,19 @@ function aiContext() {
     const s = HOME.stats;
     L.push(`Fear & Greed: ${s.fng} (${s.fng_label}). Coins im Plus (24h): ${s.up} von ${s.n}. Open Interest gesamt: ${fUsd(s.oi)}. Volumen 24h: ${fUsd(s.vol)}. OI-gewichtetes Funding: ${fPct(s.fund_w * 24 * 365, 1)} p. a.`);
   }
-  L.push('Modelle (0–100, über 50 = bullish; Crash umgekehrt, über 50 = erhöhtes Einbruchsrisiko): Sentiment, Momentum, Crash, HMM, ATR Flux, MS-AR, Funding (kontra).');
+  L.push('Modelle (0–100, über 50 = bullish; Crash umgekehrt, über 50 = erhöhtes Einbruchsrisiko): Sentiment (Social-Aufmerksamkeit je Coin), Momentum, Crash, HMM, ATR Flux, MS-AR, Funding (kontra). '
+    + 'Konsens-Score = Durchschnitt aller Modelle (0–100): 1D bullish über 55, bearish unter 45; 4H bullish ab 65 bis unter 55, bearish ab 35 bis über 45. '
+    + 'Im Test 2024–2026 lag die Trefferquote knapp über 50 %; bearishe Signale waren verlässlicher als bullishe.');
   for (const c of ['BTC', 'ETH']) {
     const e = SUM.coins.find(x => x.coin === c);
     if (!e) continue;
     const m = tf => e[tf] ? MODELS.map(mm => `${mm.n} ${e[tf].m[mm.k] ?? '–'}`).join(', ') : '–';
     L.push(`${c}: $${fPx(e.px)}, 24h ${fPct(e.px / e.prev - 1, 1)}. 1D: ${m('1d')}. 4H: ${m('4h')}.` + (e['1d'] && e['1d'].crash_p != null ? ` Crash-Modell 1D: ${nf(e['1d'].crash_p * 100, 0)} % Wahrscheinlichkeit für mindestens ${nf(e['1d'].crash_thr * 100, 0)} % Einbruch in 14 Tagen (normal ${nf(e['1d'].crash_base * 100, 0)} %).` : ''));
   }
-  L.push('Alle Coins (Preis, 24h, Konsens 1D und 4H als bullishe Modelle/gezählte Modelle, Funding p. a., Open Interest):');
+  L.push('Alle Coins (Preis, 24h, Konsens 1D und 4H mit Score 0–100, Funding p. a., Open Interest):');
   for (const e of SUM.coins) {
     const a = regFor(e, '1d'), b = regFor(e, '4h');
-    const r = x => x && x.r != null ? `${REG[x.r].t} ${x.k}/${x.n}` : '–';
+    const r = x => x && x.r != null ? `${REG[x.r].t} ${x.s != null ? Math.round(x.s) : x.k + '/' + x.n}` : '–';
     L.push(`- ${e.coin}: $${fPx(e.px)}, ${fPct(e.px && e.prev ? e.px / e.prev - 1 : null, 1)}, 1D ${r(a)}, 4H ${r(b)}, Funding ${fPct(e.fund != null ? e.fund * 24 * 365 : null, 1)}, OI ${fUsd(e.oi)}`);
   }
   if (HOME && HOME.hot) L.push('Heißeste Coins heute: ' + HOME.hot.map(h => `${h.coin} (Volumen ${nf(h.volRatio, 1, 1)}× Ø, ${fPct(h.chg, 1)})`).join(', ') + '.');
@@ -1065,6 +1109,7 @@ $('#thrIn').addEventListener('change', e => {
   S.thr[S.sel] = v; save(); render();
 });
 $('#onIn').addEventListener('change', e => { S.on[S.sel] = e.target.checked; save(); render(); });
+$('#cmSel').addEventListener('change', e => { S.cm = e.target.value === 'vote' ? 'vote' : 'avg'; save(); render(); });
 $('#costIn').addEventListener('change', e => {
   let v = Number(String(e.target.value).replace(',', '.'));
   if (!isFinite(v) || v < 0) v = 0.065;
