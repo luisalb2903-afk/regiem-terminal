@@ -172,7 +172,12 @@ def call_claude(prompt: str, max_tokens: int = 1500) -> str:
         raise RuntimeError("ANTHROPIC_API_KEY fehlt")
     r = requests.post(API, timeout=120, headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
                       json={"model": MODEL, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]})
-    r.raise_for_status()
+    if r.status_code != 200:  # Meldung der API weitergeben (z. B. Guthaben, Modellname), Schlüssel nie
+        try:
+            msg = r.json().get("error", {}).get("message", "")
+        except ValueError:
+            msg = r.text[:200]
+        raise RuntimeError(f"Claude-API HTTP {r.status_code}: {msg[:300]}")
     return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
 
 
